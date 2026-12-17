@@ -1,6 +1,6 @@
 [package]
 name = "bully-pc-launcher"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 description = "One click: build your own Bully: Scholarship Edition (Xbox 360) for Windows once, then play it"

@@ -18,3 +18,4 @@ by this repo's launcher.
 Not yet played: missions past the tutorial, the town, classes and minigames. Results are added here as
 they're tested. Found a problem? [Open an issue](https://github.com/meandmydawgcoco-collab/bully-pc/issues)
 (never attach game files or saves).
+| 10 | v0.1.2 fix, Windows 11 | Pause menu → Options → tabs → back, scripted controller, 120 s | Options opens and closes, no crash (v0.1.0 crashed here for a player: unregistered function 0x824A0768) |
