@@ -1,0 +1,61 @@
+# Builds the ReXGlue SDK Bully needs (bd833a2, the version BullyRecomp was made with, which has no
+# download of its own anymore) with BullyRecomp's runtime fixes applied, on GitHub's computers so
+# players' PCs don't have to. Code only: no game files are involved.
+name: Build the ReXGlue SDK for Bully
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["sdk-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  sdk:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+      - name: Get the SDK and BullyRecomp at the pinned versions
+        shell: bash
+        run: |
+          sdk=$(sed -n 's/^sdk_commit=//p' pins.txt)
+          bully=$(sed -n 's/^bullyrecomp_commit=//p' pins.txt)
+          git clone -q https://github.com/rexglue/rexglue-sdk rexglue-sdk
+          git -C rexglue-sdk checkout -q "$sdk"
+          git -C rexglue-sdk submodule update -q --init --recursive
+          git clone -q https://github.com/coole42-pixel/BullyRecomp BullyRecomp
+          git -C BullyRecomp checkout -q "$bully"
+      - name: Apply BullyRecomp's SDK fixes
+        shell: bash
+        run: |
+          cd rexglue-sdk
+          for p in scaled-compressed-textures scaled-shadow-filter timer-queue top5-performance host-vsync fullscreen-refresh controller-input; do
+            sed 's/\r$//' ../BullyRecomp/patches/rexglue-sdk-$p.patch > ../$p.patch
+            git apply ../$p.patch
+            echo "applied $p"
+          done
+      - name: Toolchain
+        run: choco install llvm cmake ninja -y
+      - name: Configure
+        working-directory: rexglue-sdk
+        run: cmake --preset win-amd64 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - name: Build and install
+        working-directory: rexglue-sdk
+        run: cmake --build out/build/win-amd64 --target install --parallel
+      - name: Package
+        shell: bash
+        run: |
+          cd rexglue-sdk/out/install
+          mv win-amd64 rexglue
+          7z a ../../../rexglue-sdk-bully-win-amd64.zip rexglue > /dev/null
+          ls -la ../../../rexglue-sdk-bully-win-amd64.zip
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=sdk-$(sed -n 's/^sdk_commit=//p' pins.txt | cut -c1-7)
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --prerelease --title "ReXGlue SDK for Bully ($tag)" --notes "The ReXGlue SDK at the pinned commit with BullyRecomp's runtime fixes, built by GitHub. Downloaded by the launcher; you don't need it by hand. No game files."
+          gh release upload "$tag" rexglue-sdk-bully-win-amd64.zip --clobber
