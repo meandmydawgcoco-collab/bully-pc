@@ -37,10 +37,13 @@ jobs:
             echo "applied $p"
           done
       - name: Toolchain
-        run: choco install llvm cmake ninja -y
+        run: |
+          choco upgrade llvm -y --no-progress
+          choco install cmake ninja -y --no-progress
+          & 'C:\Program Files\LLVM\bin\clang.exe' --version
       - name: Configure
         working-directory: rexglue-sdk
-        run: cmake --preset win-amd64 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+        run: cmake --preset win-amd64 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "-DCMAKE_C_FLAGS=-march=x86-64-v2 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" "-DCMAKE_CXX_FLAGS=-march=x86-64-v2 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
       - name: Build and install
         working-directory: rexglue-sdk
         run: cmake --build out/build/win-amd64 --target install --parallel
