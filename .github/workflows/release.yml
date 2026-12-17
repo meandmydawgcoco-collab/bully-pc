@@ -1,0 +1,90 @@
+# Builds the Bully release on GitHub's computers: the one-click launcher, the disc extractor, BullyRecomp's
+# source and the ReXGlue SDK, zipped. NO game files are involved anywhere: players build the game from
+# their own disc on their own PC. A version tag puts the zip in a draft release to look over first.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  no-game-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: No game files in the repo
+        run: |
+          bad=$(git ls-files | grep -iE '\.(iso|xex|xcp|god|stfs|dds|txd|img|rws|wav|xma|bik)$|(^|/)(assets|game|game_data|generated)/' || true)
+          if [ -n "$bad" ]; then echo "Game files found:"; echo "$bad"; exit 1; fi
+
+  windows:
+    needs: no-game-files
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher -> target
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          v=$(tr -d '\r\n ' < VERSION)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$v" ]]; then echo "tag $GITHUB_REF_NAME != VERSION $v"; exit 1; fi
+      - name: Launcher, with its tests
+        working-directory: launcher
+        run: |
+          cargo test --release
+          cargo build --release
+      - name: Disc extractor (xdvdfs, built from source)
+        run: cargo install xdvdfs-cli --version 0.8.3 --root xdvdfs
+      - name: Assemble
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          bully=$(sed -n 's/^bullyrecomp_commit=//p' pins.txt)
+          sdk=sdk-$(sed -n 's/^sdk_commit=//p' pins.txt | cut -c1-7)
+          out=dist/BullyPC
+          mkdir -p $out/source
+          git clone -q https://github.com/coole42-pixel/BullyRecomp bullyrecomp
+          git -C bullyrecomp checkout -q "$bully"
+          git -C bullyrecomp archive HEAD | tar -x -C $out/source
+          # this project's own changes to BullyRecomp, when there are any
+          if [ -d bullyrecomp-changes ]; then cp -r bullyrecomp-changes/. $out/source/; fi
+          gh release download "$sdk" -p "rexglue-sdk-bully-win-amd64.zip" -D sdk
+          7z x -y sdk/rexglue-sdk-bully-win-amd64.zip -o$out > /dev/null
+          cp "launcher/target/release/PlayBully.exe" "$out/Play Bully.exe"
+          cp xdvdfs/bin/xdvdfs.exe $out/
+          cp recomplauncher.json $out/
+          cp RELEASE-README.txt $out/README.txt
+          cp LICENSE $out/LICENSE.txt
+          cp LICENSE-BullyRecomp.txt $out/
+          sdk_commit=$(sed -n 's/^sdk_commit=//p' pins.txt)
+          curl -sfL "https://raw.githubusercontent.com/rexglue/rexglue-sdk/$sdk_commit/LICENSE" -o $out/LICENSE-ReXGlue-SDK.txt
+          curl -sfL "https://raw.githubusercontent.com/antangelo/xdvdfs/master/LICENSE" -o $out/LICENSE-xdvdfs.txt
+          # an old date on every file: a zip keeps no time zone, so a new one can look like it's from the future
+          # on PCs west of GitHub's clock, and the build then thinks the SDK keeps changing
+          find $out -exec touch -d "2026-01-01 00:00:00" {} +
+          if find $out -type f | grep -iE '\.(iso|xex)$|/(assets|game|generated)/'; then echo "game files in the zip"; exit 1; fi
+          cd dist/BullyPC && 7z a -tzip "../BullyPC-v${{ steps.version.outputs.version }}-Windows-x64.zip" . > /dev/null
+          ls -la ..
+      - uses: actions/upload-artifact@v6
+        with:
+          name: BullyPC-v${{ steps.version.outputs.version }}-Windows-x64
+          path: dist/BullyPC-v*-Windows-x64.zip
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/release-notes/v${{ steps.version.outputs.version }}.md"
+          gh release create "$GITHUB_REF_NAME" dist/BullyPC-v*-Windows-x64.zip --draft --title "Bully PC $GITHUB_REF_NAME" --notes-file "$notes"

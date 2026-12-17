@@ -1,0 +1,17 @@
+# Playtest
+
+USA disc (title `5454081A`), Windows 11, a laptop with integrated graphics and 14 GB of memory, built
+by this repo's launcher.
+
+| # | What | Result |
+|---|---|---|
+| 1 | Disc image read and checked (title id) | Correct |
+| 2 | Code conversion (ReXGlue codegen) | 353 files, 30 seconds, no errors |
+| 3 | Build | 187 steps, about 12 minutes with 2 jobs at once |
+| 4 | Boot, intro scene, "Welcome to Bullworth" loading screen | Correct |
+| 5 | Tutorial at Bullworth: moving, camera, prompts, radar, other students | Correct, no graphics errors |
+| 6 | 3 minutes of unattended play (BullyRecomp's autoplay) | **PASS**: no crashes, freezes or stalls, 29 fps average on this PC's integrated graphics |
+
+Not yet played: missions past the tutorial, the town, classes and minigames. Results are added here as
+they're tested. Found a problem? [Open an issue](https://github.com/meandmydawgcoco-collab/bully-pc/issues)
+(never attach game files or saves).

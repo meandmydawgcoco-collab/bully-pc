@@ -1,10 +1,77 @@
 # Bully: Scholarship Edition on PC (Xbox 360 recomp)
 
-**Work in progress.** A one-click builder for [BullyRecomp](https://github.com/coole42-pixel/BullyRecomp),
-the static recompilation of Bully: Scholarship Edition (Xbox 360) to native Windows.
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Bring your own game: this repository contains no game files** and never will. You need your own
-copy of the Xbox 360 disc (USA). Bully is a trademark of Rockstar Games / Take-Two Interactive;
-this project is not affiliated with or endorsed by them.
+**One click to play your own copy of Bully: Scholarship Edition (Xbox 360) natively on Windows.**
+This packages [BullyRecomp](https://github.com/coole42-pixel/BullyRecomp), the static recompilation
+of the game's code to Windows x64 built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk),
+into a launcher that does every step for you.
+
+> **BRING YOUR OWN GAME.** This repository and its releases contain **no game files** and never will:
+> no disc image, no game code, no textures, no sounds. You need your own Xbox 360 disc of Bully:
+> Scholarship Edition (USA, title `5454081A`) as an `.iso`. The game is built from it on your own PC.
+> Bully is a trademark of Rockstar Games / Take-Two Interactive. This project is not affiliated with
+> or endorsed by them.
+
+## Play it
+
+1. Download `BullyPC-v…-Windows-x64.zip` from [Releases](../../releases/latest) and unzip it anywhere.
+2. Double-click **Play Bully.exe** and pick your disc image.
+3. The first time, it builds the game for your PC (15 to 60 minutes, depending on the PC). It asks
+   nothing: if your PC has no compiler it downloads the free LLVM compiler, CMake, Ninja and
+   Microsoft's Windows SDK libraries by itself (about 1.6 GB, once). Every later click goes straight
+   to the game.
+
+Or install it from [RecompLauncher](https://recomplauncher.com): pick your disc there, and it does the
+same, with the main settings on the game's page.
+
+**Needs:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card, about 12 GB of free disk space for the
+build (3 GB of that is your disc's files), and 8 GB of memory or more. The build runs fewer jobs at
+once when memory is short, so it doesn't run the PC out.
+
+## What works
+
+Tested on Windows 11 with the USA disc (see [docs/playtest.md](docs/playtest.md)):
+
+- Boots through the logos and intro into the game; the opening scene, loading screens and the
+  Bullworth tutorial play correctly; Jimmy runs around the school grounds with students about.
+- 3 minutes of unattended play: no crashes, freezes or stalls.
+
+What BullyRecomp itself covers, and its own measurements, are in its
+[README](https://github.com/coole42-pixel/BullyRecomp#readme).
+
+## Settings
+
+`BullyRecomp.ini` in your data folder (created on the first start, with comments): resolution 1x to
+3x (720p to 4K), fullscreen, exclusive fullscreen at 120 Hz, VSync, the 60 fps limit, motion blur,
+texture filtering, FXAA, keyboard and mouse controls, and more. RecompLauncher shows the main ones on
+the game's page.
+
+## Controls
+
+A controller works as on the Xbox 360. Keyboard: WASD to move, arrow keys for the camera, Space = A.
+Turn on `mnk_mouse = true` in the INI to use the mouse for the camera.
+
+## Where things go
+
+Everything is in one folder: `%LOCALAPPDATA%\bully-pc` (or RecompLauncher's data folder for the game,
+or a `portable` folder next to the exe: put a `portable.txt` next to it). In it: `game` (your disc's
+files), `user` (saves), `BullyRecomp.ini`, `logs`, `build` (the game program), `cache` (the
+downloaded tools and the shader cache).
+
+## For the curious
+
+[for-nerds.md](for-nerds.md) explains how it works, what's in the zip and how the build is made.
+[docs/remaster-status.md](docs/remaster-status.md) lists every fix and feature from the remaster plan
+and where each one stands.
+
+## Credits
+
+- [coole42-pixel/BullyRecomp](https://github.com/coole42-pixel/BullyRecomp) (MIT): the recompilation
+  itself, its fixes and its tools.
+- [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk): the Xbox 360 recompiler and runtime.
+- [xdvdfs](https://github.com/antangelo/xdvdfs) (MIT): reads the disc image.
+- This launcher, its packaging and the playtesting: meandmydawgcoco-collab, made with Claude (Anthropic)
+  through Claude Code.
 
 🤖 Made with [Claude Code](https://claude.com/claude-code).

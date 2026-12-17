@@ -1,0 +1,118 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Bully: Scholarship Edition PC (Xbox 360)",
+  "repo": "meandmydawgcoco-collab/bully-pc",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own Bully: Scholarship Edition Xbox 360 disc image (USA, .iso)",
+      "formats": [{ "type": "file", "extensions": ["iso"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["Play Bully.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Building the game for your PC (15 to 60 minutes, once; it downloads free compilers if needed)",
+    "done": ["{data}/built-with.txt"]
+  },
+  "start": {
+    "program": ["Play Bully.exe"],
+    "args": ["--play"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/BullyRecomp.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "scale", "label": "Resolution", "group": "Graphics",
+      "help": "What the game draws at. 720p is the console's own; each step costs a lot of GPU time.",
+      "choices": [
+        { "label": "720p", "set": { "Graphics/resolution_scale": "1" } },
+        { "label": "1440p", "set": { "Graphics/resolution_scale": "2" } },
+        { "label": "4K", "set": { "Graphics/resolution_scale": "3" } }
+      ],
+      "defaults": { "Graphics/resolution_scale": "1" }
+    },
+    {
+      "id": "fullscreen", "label": "Fullscreen", "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "Graphics/fullscreen": "true" } },
+        { "label": "Off", "set": { "Graphics/fullscreen": "false" } }
+      ],
+      "defaults": { "Graphics/fullscreen": "true" }
+    },
+    {
+      "id": "exclusive", "label": "Exclusive Fullscreen at 120 Hz", "group": "Graphics",
+      "help": "Even 60 fps on 120 Hz screens. Turn off for borderless fullscreen at your desktop's refresh rate.",
+      "choices": [
+        { "label": "On", "set": { "Graphics/fullscreen_exclusive": "true", "Graphics/d3d12_exclusive_fullscreen": "true" } },
+        { "label": "Off", "set": { "Graphics/fullscreen_exclusive": "false", "Graphics/d3d12_exclusive_fullscreen": "false" } }
+      ],
+      "defaults": { "Graphics/fullscreen_exclusive": "true", "Graphics/d3d12_exclusive_fullscreen": "true" }
+    },
+    {
+      "id": "vsync", "label": "VSync", "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "Graphics/d3d12_vsync": "true" } },
+        { "label": "Off", "set": { "Graphics/d3d12_vsync": "false" } }
+      ],
+      "defaults": { "Graphics/d3d12_vsync": "true" }
+    },
+    {
+      "id": "blur", "label": "Motion Blur", "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "Graphics/bully_motion_blur": "true" } },
+        { "label": "Off", "set": { "Graphics/bully_motion_blur": "false" } }
+      ],
+      "defaults": { "Graphics/bully_motion_blur": "true" }
+    },
+    {
+      "id": "aniso", "label": "Texture Filtering", "group": "Graphics",
+      "choices": [
+        { "label": "Game's", "set": { "Graphics/anisotropic_override": "-1" } },
+        { "label": "4x", "set": { "Graphics/anisotropic_override": "3" } },
+        { "label": "8x", "set": { "Graphics/anisotropic_override": "4" } },
+        { "label": "16x", "set": { "Graphics/anisotropic_override": "5" } }
+      ],
+      "defaults": { "Graphics/anisotropic_override": "3" }
+    },
+    {
+      "id": "aa", "label": "Anti-Aliasing", "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "Graphics/swap_post_effect": "none" } },
+        { "label": "FXAA", "set": { "Graphics/swap_post_effect": "fxaa" } },
+        { "label": "FXAA (strong)", "set": { "Graphics/swap_post_effect": "fxaa_extreme" } }
+      ],
+      "defaults": { "Graphics/swap_post_effect": "none" }
+    },
+    {
+      "id": "fps", "label": "Frame Rate Limit", "group": "Performance",
+      "choices": [
+        { "label": "60", "set": { "Performance/bully_fps_limit": "60" } },
+        { "label": "30", "set": { "Performance/bully_fps_limit": "30" } },
+        { "label": "Off", "set": { "Performance/bully_fps_limit": "0" } }
+      ],
+      "defaults": { "Performance/bully_fps_limit": "60" }
+    },
+    {
+      "id": "mouse", "label": "Mouse Camera", "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "Input/mnk_mouse": "false" } },
+        { "label": "On", "set": { "Input/mnk_mouse": "true" } }
+      ],
+      "defaults": { "Input/mnk_mouse": "false" }
+    }
+  ],
+  "saves": ["{data}/user"],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ]
+}

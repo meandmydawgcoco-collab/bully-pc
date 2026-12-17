@@ -1,0 +1,17 @@
+[package]
+name = "bully-pc-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "One click: build your own Bully: Scholarship Edition (Xbox 360) for Windows once, then play it"
+
+[[bin]]
+name = "PlayBully"
+path = "src/main.rs"
+
+[dependencies]
+rfd = { version = "0.15", default-features = false }
+
+[profile.release]
+opt-level = "s"
+strip = true

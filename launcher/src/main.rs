@@ -1,0 +1,510 @@
+//! Play Bully: one click to build your own copy of Bully: Scholarship Edition (Xbox 360) into a Windows
+//! program (the first time only), then play it.
+//!
+//! BRING YOUR OWN GAME: nothing from the game ships with this. It reads your own disc image and builds
+//! the game on your PC from BullyRecomp's code and the ReXGlue SDK, both in this folder.
+//!
+//! Plain:           Play Bully.exe                 asks for your disc image once, builds, plays
+//! RecompLauncher:  Play Bully.exe --prepare --game=<iso>   builds only, prints "progress <0..1> <text>"
+//!                  Play Bully.exe --play                   plays only
+//! Everything it writes goes in one data folder: RECOMPLAUNCHER_DATA when RecompLauncher sets it, the
+//! `portable` folder next to the exe when there's one (or a portable.txt), else %LOCALAPPDATA%\bully-pc.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Bully: Scholarship Edition, NTSC-U disc, the copy BullyRecomp is made for
+const TITLE_ID: u32 = 0x5454_081A;
+/// the tools fetched when the PC has none: official releases, pinned
+const CMAKE_URL: &str = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip";
+const NINJA_URL: &str = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip";
+const LLVM_URL: &str =
+    "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz";
+const XWIN_URL: &str = "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz";
+
+/// when RecompLauncher runs this, a line it reads as the progress bar
+fn progress(at: f32, text: &str) {
+    println!("progress {at:.3} {text}");
+    let _ = std::io::stdout().flush();
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let prepare_only = args.iter().any(|a| a == "--prepare");
+    let play_only = args.iter().any(|a| a == "--play");
+    let given = args.iter().find_map(|a| a.strip_prefix("--game=")).map(PathBuf::from);
+    let interactive = !prepare_only && !play_only;
+    if interactive {
+        println!("Play Bully  (BRING YOUR OWN GAME)");
+        println!("---------------------------------");
+    }
+    let result = run(prepare_only, play_only, given, interactive);
+    if let Err(problem) = result {
+        println!();
+        println!("Stopped: {problem}");
+        if interactive {
+            pause();
+        }
+        std::process::exit(1);
+    }
+}
+
+struct Places {
+    /// the folder this exe is in, with source/, rexglue/ and xdvdfs.exe
+    install: PathBuf,
+    /// everything written goes here
+    data: PathBuf,
+}
+
+impl Places {
+    fn find() -> Result<Places, String> {
+        let install = std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("no folder")?.to_path_buf();
+        let data = if let Some(dir) = std::env::var_os("RECOMPLAUNCHER_DATA").filter(|d| !d.is_empty()) {
+            PathBuf::from(dir)
+        } else if install.join("portable").is_dir() || install.join("portable.txt").is_file() {
+            install.join("portable")
+        } else {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA isn't set")?).join("bully-pc")
+        };
+        std::fs::create_dir_all(&data).map_err(|e| format!("can't make {}: {e}", data.display()))?;
+        Ok(Places { install, data })
+    }
+    fn game(&self) -> PathBuf {
+        self.data.join("game")
+    }
+    fn build(&self) -> PathBuf {
+        self.data.join("build")
+    }
+    fn exe(&self) -> PathBuf {
+        self.build().join("BullyRecomp.exe")
+    }
+    fn stamp(&self) -> PathBuf {
+        self.data.join("built-with.txt")
+    }
+    fn tools(&self) -> PathBuf {
+        self.data.join("cache").join("tools")
+    }
+}
+
+fn run(prepare_only: bool, play_only: bool, given: Option<PathBuf>, interactive: bool) -> Result<(), String> {
+    let places = Places::find()?;
+    if interactive {
+        println!("Your data folder: {}", places.data.display());
+    }
+    if !play_only {
+        let remembered = places.data.join("disc-image.txt");
+        let iso = match given {
+            Some(iso) => iso,
+            None if places.exe().exists() && is_current(&places) => PathBuf::new(),
+            None => match std::fs::read_to_string(&remembered).ok().map(|t| PathBuf::from(t.trim())).filter(|p| p.is_file()) {
+                Some(iso) => iso,
+                None if interactive => pick_iso()?,
+                None => return Err("no disc image given (--game=<path to your Bully .iso>)".into()),
+            },
+        };
+        if iso.as_os_str().is_empty() {
+            progress(1.0, "Already built");
+        } else {
+            let _ = std::fs::write(&remembered, iso.display().to_string());
+            prepare(&places, &iso)?;
+        }
+        if prepare_only {
+            return Ok(());
+        }
+    }
+    play(&places)
+}
+
+/// built by this version of the launcher, so nothing's to do
+fn is_current(places: &Places) -> bool {
+    std::fs::read_to_string(places.stamp()).is_ok_and(|text| text.trim() == stamp_text())
+}
+
+fn stamp_text() -> String {
+    format!("bully-pc {}", env!("CARGO_PKG_VERSION"))
+}
+
+fn pick_iso() -> Result<PathBuf, String> {
+    println!("Pick your own Bully: Scholarship Edition Xbox 360 disc image (USA, .iso) in the window that opened.");
+    rfd::FileDialog::new()
+        .set_title("Your Bully: Scholarship Edition (Xbox 360, USA) disc image")
+        .add_filter("Xbox 360 disc image", &["iso"])
+        .pick_file()
+        .ok_or_else(|| "no disc image picked".to_string())
+}
+
+fn prepare(places: &Places, iso: &Path) -> Result<(), String> {
+    if places.exe().exists() && is_current(places) {
+        progress(1.0, "Already built");
+        return Ok(());
+    }
+    // a run that was cut short leaves no stamp, so it's simply done again
+    let _ = std::fs::remove_file(places.stamp());
+
+    progress(0.01, "Reading your disc image");
+    extract_disc(places, iso)?;
+
+    progress(0.04, "Checking the build tools");
+    let tools = Tools::find_or_fetch(places)?;
+
+    progress(0.10, "Converting the game's code (about a minute)");
+    let src = places.data.join("src");
+    let _ = std::fs::remove_dir_all(&src);
+    copy_tree(&places.install.join("source"), &src)?;
+    std::fs::create_dir_all(src.join("assets")).map_err(|e| e.to_string())?;
+    std::fs::copy(find_xex(&places.game())?, src.join("assets").join("default.xex")).map_err(|e| e.to_string())?;
+    let rexglue = places.install.join("rexglue");
+    run_quiet(Command::new(rexglue.join("bin").join("rexglue.exe")).arg("codegen").arg("BullyRecomp_manifest.toml").current_dir(&src), "the code converter")?;
+
+    progress(0.15, "Setting up the build");
+    let flags = tools.flags();
+    let mut configure = Command::new(&tools.cmake);
+    configure
+        .arg("-S")
+        .arg(&src)
+        .arg("-B")
+        .arg(places.build())
+        .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_STANDARD=23"])
+        .arg(format!("-DCMAKE_MAKE_PROGRAM={}", cm(&tools.ninja)))
+        .arg(format!("-DCMAKE_C_COMPILER={}", cm(&tools.llvm.join("clang.exe"))))
+        .arg(format!("-DCMAKE_CXX_COMPILER={}", cm(&tools.llvm.join("clang++.exe"))))
+        .arg(format!("-DCMAKE_RC_COMPILER={}", cm(&tools.llvm.join("llvm-rc.exe"))))
+        .arg(format!("-DCMAKE_PREFIX_PATH={}", cm(&rexglue)))
+        .arg(format!("-DCMAKE_C_FLAGS={flags}"))
+        .arg(format!("-DCMAKE_CXX_FLAGS={flags}"));
+    if let Some(link) = tools.link_flags() {
+        for kind in ["EXE", "SHARED", "MODULE"] {
+            configure.arg(format!("-DCMAKE_{kind}_LINKER_FLAGS={link}"));
+        }
+    }
+    tools.environment(&mut configure);
+    run_quiet(&mut configure, "the build setup")?;
+
+    let jobs = build_jobs();
+    progress(0.18, &format!("Building the game ({jobs} at a time, this is the long part)"));
+    let mut build = Command::new(&tools.cmake);
+    build.arg("--build").arg(places.build()).arg("--parallel").arg(jobs.to_string());
+    tools.environment(&mut build);
+    run_with_steps(&mut build, 0.18, 0.97)?;
+    if !places.exe().exists() {
+        return Err("the build finished but made no BullyRecomp.exe".into());
+    }
+    std::fs::write(places.stamp(), stamp_text()).map_err(|e| e.to_string())?;
+    progress(1.0, "Ready to play");
+    Ok(())
+}
+
+/// the disc's files into data/game (once), checked to be the USA Bully disc
+fn extract_disc(places: &Places, iso: &Path) -> Result<(), String> {
+    let game = places.game();
+    let fresh = find_xex(&game).is_err();
+    if fresh {
+        if !iso.is_file() {
+            return Err(format!("{} isn't there", iso.display()));
+        }
+        let unpacking = places.data.join("game-unpacking");
+        let _ = std::fs::remove_dir_all(&unpacking);
+        let xdvdfs = places.install.join("xdvdfs.exe");
+        run_quiet(Command::new(&xdvdfs).arg("unpack").arg(iso).arg(&unpacking), "unpacking the disc image")?;
+        // the console's system update on the disc isn't the game, and isn't needed
+        let _ = std::fs::remove_dir_all(unpacking.join("$SystemUpdate"));
+        let _ = std::fs::remove_dir_all(&game);
+        std::fs::rename(&unpacking, &game).map_err(|e| e.to_string())?;
+    }
+    let xex = std::fs::read(find_xex(&game)?).map_err(|e| e.to_string())?;
+    match title_id(&xex) {
+        Some(TITLE_ID) => Ok(()),
+        Some(other) => {
+            if fresh {
+                let _ = std::fs::remove_dir_all(&game);
+            }
+            Err(format!("this disc is title {other:08X}, not Bully: Scholarship Edition (USA, {TITLE_ID:08X})"))
+        }
+        None => Err("the disc's default.xex couldn't be read: is this an Xbox 360 disc image?".into()),
+    }
+}
+
+fn find_xex(game: &Path) -> Result<PathBuf, String> {
+    std::fs::read_dir(game)
+        .map_err(|_| "no game files yet".to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("default.xex")))
+        .ok_or_else(|| "the disc has no default.xex".into())
+}
+
+/// the title id in an XEX2 header (its execution info, optional header 0x00040006)
+fn title_id(xex: &[u8]) -> Option<u32> {
+    let be = |at: usize| xex.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    if xex.get(0..4)? != b"XEX2" {
+        return None;
+    }
+    let count = be(0x14)? as usize;
+    (0..count.min(64)).find_map(|i| {
+        let key = be(0x18 + i * 8)?;
+        (key == 0x0004_0006).then(|| be(0x18 + i * 8 + 4)).flatten().and_then(|at| be(at as usize + 12))
+    })
+}
+
+struct Tools {
+    cmake: PathBuf,
+    ninja: PathBuf,
+    /// LLVM's bin folder, with clang for Windows (MSVC)
+    llvm: PathBuf,
+    /// the Windows SDK and MSVC libraries fetched by xwin, when Visual Studio's aren't on the PC
+    sysroot: Option<PathBuf>,
+}
+
+impl Tools {
+    fn find_or_fetch(places: &Places) -> Result<Tools, String> {
+        let tools = places.tools();
+        std::fs::create_dir_all(&tools).map_err(|e| e.to_string())?;
+        let cmake = match on_path("cmake.exe").or_else(|| existing(r"C:\Program Files\CMake\bin\cmake.exe")) {
+            Some(cmake) => cmake,
+            None => fetch(&tools, "cmake", CMAKE_URL, "cmake.exe")?,
+        };
+        let ninja = match on_path("ninja.exe") {
+            Some(ninja) => ninja,
+            None => fetch(&tools, "ninja", NINJA_URL, "ninja.exe")?,
+        };
+        let clang = existing(r"C:\Program Files\LLVM\bin\clang++.exe").filter(|c| clang_major(c).is_some_and(|v| v >= 18));
+        let llvm = match clang {
+            Some(clang) => clang.parent().unwrap().to_path_buf(),
+            None => {
+                progress(0.05, "Downloading the free LLVM compiler (about 900 MB, once)");
+                fetch(&tools, "llvm", LLVM_URL, "clang++.exe")?.parent().unwrap().to_path_buf()
+            }
+        };
+        let sysroot = if visual_studio_libraries() {
+            None
+        } else {
+            let root = tools.join("winsdk");
+            if !root.join("crt").is_dir() {
+                progress(0.07, "Downloading Microsoft's Windows SDK and C++ libraries (about 700 MB, once)");
+                let xwin = fetch(&tools, "xwin", XWIN_URL, "xwin.exe")?;
+                run_quiet(
+                    Command::new(xwin)
+                        .args(["--accept-license", "--cache-dir"])
+                        .arg(tools.join("xwin-cache"))
+                        .args(["splat", "--use-winsysroot-style", "--preserve-ms-arch-notation", "--output"])
+                        .arg(&root),
+                    "the Windows SDK download",
+                )?;
+                let _ = std::fs::remove_dir_all(tools.join("xwin-cache"));
+            }
+            Some(root)
+        };
+        Ok(Tools { cmake, ninja, llvm, sysroot })
+    }
+
+    fn flags(&self) -> String {
+        // newer Visual Studio libraries refuse clang versions older than themselves for no reason that matters here
+        let mut flags = "-march=x86-64-v2 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH".to_string();
+        if let Some(root) = &self.sysroot {
+            flags += &format!(" -Xmicrosoft-windows-sys-root \"{}\" -fuse-ld=lld", cm(root));
+        }
+        flags
+    }
+
+    fn link_flags(&self) -> Option<String> {
+        self.sysroot.as_ref().map(|root| format!("-fuse-ld=lld -Xmicrosoft-windows-sys-root \"{}\"", cm(root)))
+    }
+
+    /// the tools' folders first on PATH, so the build finds lld, llvm-rc and ninja
+    fn environment(&self, command: &mut Command) {
+        let mut path = std::ffi::OsString::new();
+        for dir in [Some(self.llvm.clone()), self.ninja.parent().map(Path::to_path_buf), self.cmake.parent().map(Path::to_path_buf)].into_iter().flatten() {
+            path.push(dir);
+            path.push(";");
+        }
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        command.env("PATH", path);
+    }
+}
+
+/// a path as CMake wants it, with forward slashes
+fn cm(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|p| p.is_file())
+}
+
+fn existing(path: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(path)).filter(|p| p.is_file())
+}
+
+fn clang_major(clang: &Path) -> Option<u32> {
+    let out = Command::new(clang).arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = text.split("clang version ").nth(1)?;
+    version.split('.').next()?.trim().parse().ok()
+}
+
+/// Visual Studio (or its Build Tools) with the C++ tools, whose libraries clang uses by itself
+fn visual_studio_libraries() -> bool {
+    let vswhere = PathBuf::from(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
+    let Ok(out) = Command::new(vswhere)
+        .args(["-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"])
+        .output()
+    else {
+        return false;
+    };
+    !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+        && Path::new(r"C:\Program Files (x86)\Windows Kits\10\Include").is_dir()
+}
+
+/// downloads an archive into tools/<name> (once) and finds the program in it
+fn fetch(tools: &Path, name: &str, url: &str, program: &str) -> Result<PathBuf, String> {
+    let dir = tools.join(name);
+    if let Some(found) = find_file(&dir, program) {
+        return Ok(found);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = tools.join(url.rsplit('/').next().unwrap());
+    println!("Downloading {url}");
+    // curl and tar come with Windows 10 and 11
+    run_quiet(Command::new("curl.exe").args(["-L", "--fail", "--retry", "3", "-o"]).arg(&file).arg(url), "the download")?;
+    run_quiet(Command::new("tar.exe").arg("-xf").arg(&file).arg("-C").arg(&dir), "unpacking the download")?;
+    let _ = std::fs::remove_file(&file);
+    find_file(&dir, program).ok_or_else(|| format!("{program} wasn't in {url}"))
+}
+
+fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        for entry in std::fs::read_dir(&at).ok()?.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// how many files to compile at once: about 2.5 GB of free memory each, so the PC never runs out
+fn build_jobs() -> usize {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let free_gb = free_memory_gb().unwrap_or(4.0);
+    ((free_gb / 2.5) as usize).clamp(1, cores.max(1))
+}
+
+fn free_memory_gb() -> Option<f64> {
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"])
+        .output()
+        .ok()?;
+    let kb: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some(kb / 1024.0 / 1024.0)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.filter_map(Result::ok) {
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if path.is_dir() {
+            copy_tree(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// runs a step, keeping its output for when it fails
+fn run_quiet(command: &mut Command, what: &str) -> Result<(), String> {
+    let out = command.output().map_err(|e| format!("{what} couldn't start: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text += &String::from_utf8_lossy(&out.stderr);
+    let tail: Vec<&str> = text.lines().rev().take(25).collect();
+    for line in tail.iter().rev() {
+        println!("  {line}");
+    }
+    Err(format!("{what} failed"))
+}
+
+/// runs the build, turning ninja's [done/total] into progress between `from` and `to`
+fn run_with_steps(command: &mut Command, from: f32, to: f32) -> Result<(), String> {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let errors = child.stderr.take().map(|err| std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).collect::<Vec<_>>()));
+    let mut recent: Vec<String> = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some((done, total)) = line.strip_prefix('[').and_then(|l| l.split_once(']')).and_then(|(n, _)| n.split_once('/')) {
+                if let (Ok(done), Ok(total)) = (done.parse::<f32>(), total.parse::<f32>()) {
+                    if total > 0.0 {
+                        progress(from + (to - from) * done / total, &format!("Building the game ({done}/{total})"));
+                    }
+                }
+            }
+            recent.push(line);
+            if recent.len() > 40 {
+                recent.remove(0);
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        return Ok(());
+    }
+    for line in recent.iter().chain(errors.and_then(|e| e.join().ok()).unwrap_or_default().iter()).rev().take(30).collect::<Vec<_>>().into_iter().rev() {
+        println!("  {line}");
+    }
+    Err("the build failed".into())
+}
+
+fn play(places: &Places) -> Result<(), String> {
+    let exe = places.exe();
+    if !exe.exists() {
+        return Err("the game isn't built yet: run this without --play first".into());
+    }
+    let user = places.data.join("user");
+    let cache = places.data.join("cache").join("shaders");
+    let _ = std::fs::create_dir_all(&user);
+    let _ = std::fs::create_dir_all(&cache);
+    let mut command = Command::new(&exe);
+    command
+        .arg(format!("--game_data_root={}", places.game().display()))
+        .arg(format!("--user_data_root={}", user.display()))
+        .arg(format!("--cache_root={}", cache.display()))
+        .arg(format!("--bully_ini={}", places.data.join("BullyRecomp.ini").display()))
+        .current_dir(&places.data);
+    let extra: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--game=") && a != "--play" && a != "--prepare").collect();
+    command.args(extra);
+    println!("Starting Bully...");
+    let status = command.status().map_err(|e| format!("the game couldn't start: {e}"))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+fn pause() {
+    println!("Press Enter to close.");
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_title_id() {
+        let mut xex = vec![0u8; 0x200];
+        xex[0..4].copy_from_slice(b"XEX2");
+        xex[0x14..0x18].copy_from_slice(&2u32.to_be_bytes());
+        xex[0x18..0x1C].copy_from_slice(&0x0001_0001u32.to_be_bytes());
+        xex[0x20..0x24].copy_from_slice(&0x0004_0006u32.to_be_bytes());
+        xex[0x24..0x28].copy_from_slice(&0x100u32.to_be_bytes());
+        xex[0x10C..0x110].copy_from_slice(&TITLE_ID.to_be_bytes());
+        assert_eq!(title_id(&xex), Some(TITLE_ID));
+        assert_eq!(title_id(b"nope"), None);
+    }
+}
