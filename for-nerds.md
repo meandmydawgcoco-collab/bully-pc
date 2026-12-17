@@ -56,7 +56,9 @@ The steps of `--prepare`:
    Ninja 1.13.2, LLVM 23.1.6. Without Visual Studio's C++ libraries (found with `vswhere`), Microsoft's
    CRT and Windows SDK are fetched with [xwin](https://github.com/Jake-Shadle/xwin) (which accepts
    Microsoft's license for them) and used with `-Xmicrosoft-windows-sys-root` and `lld`. No
-   administrator rights, nothing installed system-wide.
+   administrator rights, nothing installed system-wide. LLVM's `.tar.xz` is unpacked by the launcher itself
+   (Rust `tar` + `xz2`): the `tar.exe` in many Windows versions can't read `.xz`. Set `BULLY_PC_FRESH_TOOLS=1`
+   to make it act like a PC with no compilers, to test exactly that path.
 3. **Codegen.** `source\` is copied to `src`, the disc's `default.xex` put in `src\assets`, and
    `rexglue codegen` run.
 4. **Build.** CMake + Ninja, Release, `-march=x86-64-v2`, with

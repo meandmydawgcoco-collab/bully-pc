@@ -260,15 +260,17 @@ impl Tools {
     fn find_or_fetch(places: &Places) -> Result<Tools, String> {
         let tools = places.tools();
         std::fs::create_dir_all(&tools).map_err(|e| e.to_string())?;
-        let cmake = match on_path("cmake.exe").or_else(|| existing(r"C:\Program Files\CMake\bin\cmake.exe")) {
+        // for testing: act like a PC with no compilers, so every tool is downloaded
+        let fresh = std::env::var_os("BULLY_PC_FRESH_TOOLS").is_some();
+        let cmake = match on_path("cmake.exe").or_else(|| existing(r"C:\Program Files\CMake\bin\cmake.exe")).filter(|_| !fresh) {
             Some(cmake) => cmake,
             None => fetch(&tools, "cmake", CMAKE_URL, "cmake.exe")?,
         };
-        let ninja = match on_path("ninja.exe") {
+        let ninja = match on_path("ninja.exe").filter(|_| !fresh) {
             Some(ninja) => ninja,
             None => fetch(&tools, "ninja", NINJA_URL, "ninja.exe")?,
         };
-        let clang = existing(r"C:\Program Files\LLVM\bin\clang++.exe").filter(|c| clang_major(c).is_some_and(|v| v >= 18));
+        let clang = existing(r"C:\Program Files\LLVM\bin\clang++.exe").filter(|c| !fresh && clang_major(c).is_some_and(|v| v >= 18));
         let llvm = match clang {
             Some(clang) => clang.parent().unwrap().to_path_buf(),
             None => {
@@ -276,7 +278,7 @@ impl Tools {
                 fetch(&tools, "llvm", LLVM_URL, "clang++.exe")?.parent().unwrap().to_path_buf()
             }
         };
-        let sysroot = if visual_studio_libraries() {
+        let sysroot = if !fresh && visual_studio_libraries() {
             None
         } else {
             let root = tools.join("winsdk");
@@ -368,9 +370,47 @@ fn fetch(tools: &Path, name: &str, url: &str, program: &str) -> Result<PathBuf, 
     println!("Downloading {url}");
     // curl and tar come with Windows 10 and 11
     run_quiet(Command::new("curl.exe").args(["-L", "--fail", "--retry", "3", "-o"]).arg(&file).arg(url), "the download")?;
-    run_quiet(Command::new("tar.exe").arg("-xf").arg(&file).arg("-C").arg(&dir), "unpacking the download")?;
+    if url.ends_with(".tar.xz") {
+        // the tar.exe in many Windows 10 and 11 versions can't read .xz ("Unrecognized archive format",
+        // issue #2), so the launcher unpacks those itself
+        progress_note("Unpacking the download");
+        unpack_tar_xz(&file, &dir)?;
+    } else {
+        run_quiet(Command::new("tar.exe").arg("-xf").arg(&file).arg("-C").arg(&dir), "unpacking the download")?;
+    }
     let _ = std::fs::remove_file(&file);
     find_file(&dir, program).ok_or_else(|| format!("{program} wasn't in {url}"))
+}
+
+fn unpack_tar_xz(file: &Path, dir: &Path) -> Result<(), String> {
+    let input = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut archive = tar::Archive::new(xz2::read::XzDecoder::new_multi_decoder(std::io::BufReader::new(input)));
+    let mut links = Vec::new();
+    for entry in archive.entries().map_err(|e| format!("unpacking the download: {e}"))? {
+        let mut entry = entry.map_err(|e| format!("unpacking the download: {e}"))?;
+        let kind = entry.header().entry_type();
+        if kind.is_symlink() || kind.is_hard_link() {
+            // Windows needs admin rights for links: copy their targets once everything is out
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            if let Ok(Some(target)) = entry.link_name() {
+                links.push((path, target.into_owned(), kind.is_hard_link()));
+            }
+            continue;
+        }
+        entry.unpack_in(dir).map_err(|e| format!("unpacking the download: {e}"))?;
+    }
+    for (path, target, hard) in links {
+        let to = dir.join(&path);
+        let from = if hard { dir.join(&target) } else { to.parent().unwrap_or(dir).join(&target) };
+        if from.is_file() && !to.exists() {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+    Ok(())
+}
+
+fn progress_note(text: &str) {
+    println!("{text}");
 }
 
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -475,6 +515,8 @@ fn play(places: &Places) -> Result<(), String> {
     // a log RecompLauncher can show and send with a crash report
     let logs = places.data.join("logs");
     let _ = std::fs::create_dir_all(&logs);
+    let ini = places.data.join("BullyRecomp.ini");
+    no_unlimited_frame_rate(&ini);
     let mut command = Command::new(&exe);
     command
         .arg(format!("--game_data_root={}", places.game().display()))
@@ -490,6 +532,37 @@ fn play(places: &Places) -> Result<(), String> {
     std::process::exit(status.code().unwrap_or(1));
 }
 
+/// Bully's game logic needs a frame limit: with `bully_fps_limit = 0` (unlimited) it crashed loading the first
+/// cutscene (issue #1). An INI set to 0, by hand or by an older version's "Off" choice, goes back to 60.
+fn no_unlimited_frame_rate(ini: &Path) {
+    let Ok(text) = std::fs::read_to_string(ini) else { return };
+    if let Some(fixed) = with_frame_limit(&text) {
+        let tmp = ini.with_extension("ini.tmp");
+        if std::fs::write(&tmp, fixed).is_ok() {
+            let _ = std::fs::rename(&tmp, ini);
+            println!("The frame limit was off, which crashes Bully: set it back to 60.");
+        }
+    }
+}
+
+fn with_frame_limit(text: &str) -> Option<String> {
+    let mut changed = false;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let (key, value) = line.split_once('=').unwrap_or((line, ""));
+            let value = value.split(';').next().unwrap_or("").trim();
+            if key.trim() == "bully_fps_limit" && value.parse::<i64>().is_ok_and(|v| v <= 0) {
+                changed = true;
+                "bully_fps_limit = 60".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    changed.then(|| lines.join("\n") + "\n")
+}
+
 fn pause() {
     println!("Press Enter to close.");
     let _ = std::io::stdin().read_line(&mut String::new());
@@ -498,6 +571,15 @@ fn pause() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_limit_off_goes_back_to_60() {
+        let ini = "[Performance]\n; comment\nbully_fps_limit = 0\nvsync = true\n";
+        assert_eq!(with_frame_limit(ini).unwrap(), "[Performance]\n; comment\nbully_fps_limit = 60\nvsync = true\n");
+        assert!(with_frame_limit("bully_fps_limit = 60\n").is_none());
+        assert!(with_frame_limit("bully_fps_limit = 30 ; half\n").is_none());
+        assert!(with_frame_limit("bully_fps_limit_other = 0\n").is_none());
+    }
 
     #[test]
     fn reads_the_title_id() {
