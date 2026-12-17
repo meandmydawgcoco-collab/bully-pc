@@ -10,6 +10,7 @@ by this repo's launcher.
 | 3 | Build | 187 steps, about 12 minutes with 2 jobs at once |
 | 4 | Boot, intro scene, "Welcome to Bullworth" loading screen | Correct |
 | 5 | Tutorial at Bullworth: moving, camera, prompts, radar, other students | Correct, no graphics errors |
+| 7 | One-click build from a clean folder (`Play Bully.exe --prepare`), then `--prepare` again and `--play` | Built in 8.5 minutes, second run "Already built", game played; saves in `user`, settings in `BullyRecomp.ini`, log in `logs` |
 | 6 | 3 minutes of unattended play (BullyRecomp's autoplay) | **PASS**: no crashes, freezes or stalls, 29 fps average on this PC's integrated graphics |
 
 Not yet played: missions past the tutorial, the town, classes and minigames. Results are added here as

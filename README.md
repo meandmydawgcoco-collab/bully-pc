@@ -36,6 +36,8 @@ Tested on Windows 11 with the USA disc (see [docs/playtest.md](docs/playtest.md)
 - Boots through the logos and intro into the game; the opening scene, loading screens and the
   Bullworth tutorial play correctly; Jimmy runs around the school grounds with students about.
 - 3 minutes of unattended play: no crashes, freezes or stalls.
+- The one-click build tested end to end from a clean folder: disc read, code converted, 187 build
+  steps, game started, saves, settings and log in the data folder.
 
 What BullyRecomp itself covers, and its own measurements, are in its
 [README](https://github.com/coole42-pixel/BullyRecomp#readme).

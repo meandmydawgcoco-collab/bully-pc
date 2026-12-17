@@ -472,12 +472,16 @@ fn play(places: &Places) -> Result<(), String> {
     let cache = places.data.join("cache").join("shaders");
     let _ = std::fs::create_dir_all(&user);
     let _ = std::fs::create_dir_all(&cache);
+    // a log RecompLauncher can show and send with a crash report
+    let logs = places.data.join("logs");
+    let _ = std::fs::create_dir_all(&logs);
     let mut command = Command::new(&exe);
     command
         .arg(format!("--game_data_root={}", places.game().display()))
         .arg(format!("--user_data_root={}", user.display()))
         .arg(format!("--cache_root={}", cache.display()))
         .arg(format!("--bully_ini={}", places.data.join("BullyRecomp.ini").display()))
+        .arg(format!("--log_file={}", logs.join("bully.log").display()))
         .current_dir(&places.data);
     let extra: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--game=") && a != "--play" && a != "--prepare").collect();
     command.args(extra);
