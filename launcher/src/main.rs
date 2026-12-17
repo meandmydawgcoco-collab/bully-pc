@@ -213,6 +213,18 @@ fn extract_disc(places: &Places, iso: &Path) -> Result<(), String> {
         std::fs::rename(&unpacking, &game).map_err(|e| e.to_string())?;
     }
     let xex = std::fs::read(find_xex(&game)?).map_err(|e| e.to_string())?;
+    let not_usa = region_name(&xex);
+    if let (Some(TITLE_ID), Some(region)) = (title_id(&xex), not_usa) {
+        // the European and Japanese discs share the title id, but their code is a different build
+        if fresh {
+            let _ = std::fs::remove_dir_all(&game);
+        }
+        return Err(format!(
+            "this is the {region} disc of Bully: Scholarship Edition. Only the USA (NTSC-U) disc works for now: \
+             BullyRecomp is made from its code, and other regions' code is different. \
+             / Este es el disco {region}. Por ahora solo funciona el disco de EE. UU. (NTSC-U)."
+        ));
+    }
     match title_id(&xex) {
         Some(TITLE_ID) => Ok(()),
         Some(other) => {
@@ -245,6 +257,23 @@ fn title_id(xex: &[u8]) -> Option<u32> {
         let key = be(0x18 + i * 8)?;
         (key == 0x0004_0006).then(|| be(0x18 + i * 8 + 4)).flatten().and_then(|at| be(at as usize + 12))
     })
+}
+
+/// None for a disc that plays in North America; otherwise the region it's for. The regions are a
+/// bit mask in the XEX2 security info (0x178 into it): 0xFF North America, 0xFF00 Japan and Asia,
+/// 0xFF0000 Europe and Australia.
+fn region_name(xex: &[u8]) -> Option<&'static str> {
+    let be = |at: usize| xex.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let regions = be(be(0x10)? as usize + 0x178)?;
+    if regions & 0xFF != 0 {
+        None
+    } else if regions & 0x00FF_0000 != 0 {
+        Some("European (PAL)")
+    } else if regions & 0xFF00 != 0 {
+        Some("Japanese / Asian (NTSC-J)")
+    } else {
+        Some("non-USA")
+    }
 }
 
 struct Tools {
@@ -592,5 +621,21 @@ mod tests {
         xex[0x10C..0x110].copy_from_slice(&TITLE_ID.to_be_bytes());
         assert_eq!(title_id(&xex), Some(TITLE_ID));
         assert_eq!(title_id(b"nope"), None);
+    }
+
+    #[test]
+    fn tells_the_regions_apart() {
+        let disc = |regions: u32| {
+            let mut xex = vec![0u8; 0x300];
+            xex[0..4].copy_from_slice(b"XEX2");
+            xex[0x10..0x14].copy_from_slice(&0x88u32.to_be_bytes());
+            xex[0x88 + 0x178..0x88 + 0x17C].copy_from_slice(&regions.to_be_bytes());
+            xex
+        };
+        assert_eq!(region_name(&disc(0x0000_00FF)), None); // the USA disc
+        assert_eq!(region_name(&disc(0xFFFF_FFFF)), None); // region free
+        assert_eq!(region_name(&disc(0x00FE_0000)), Some("European (PAL)"));
+        assert_eq!(region_name(&disc(0x0000_FF00)), Some("Japanese / Asian (NTSC-J)"));
+        assert_eq!(region_name(b"XEX2"), None); // too short to tell: the title id check decides
     }
 }

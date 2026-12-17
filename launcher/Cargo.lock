@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "bully-pc-launcher"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rfd",
  "tar",

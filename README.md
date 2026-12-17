@@ -10,6 +10,9 @@ into a launcher that does every step for you.
 > **BRING YOUR OWN GAME.** This repository and its releases contain **no game files** and never will:
 > no disc image, no game code, no textures, no sounds. You need your own Xbox 360 disc of Bully:
 > Scholarship Edition (USA, title `5454081A`) as an `.iso`. The game is built from it on your own PC.
+> **USA (NTSC-U) disc only for now.** The European (PAL) and Japanese discs are different builds of
+> the game's code, so they don't work; the launcher tells you straight away if you pick one.
+> *Solo funciona el disco de EE. UU. (NTSC-U); el europeo (PAL) todavía no.*
 > Bully is a trademark of Rockstar Games / Take-Two Interactive. This project is not affiliated with
 > or endorsed by them.
 
