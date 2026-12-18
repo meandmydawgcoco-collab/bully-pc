@@ -124,6 +124,9 @@ int MaxScaleFor4K() {
   return std::clamp(std::min(kMaxOutputWidth / width, kMaxOutputHeight / height), 1, kMaxScale);
 }
 
+// keys the INI gave twice, reported once logging is up (ReportUnknownIniKeys)
+std::vector<std::string> g_twice;
+
 }  // namespace
 
 std::vector<std::string> LoadSettingsIni(const std::filesystem::path& exe_dir) {
@@ -142,7 +145,9 @@ std::vector<std::string> LoadSettingsIni(const std::filesystem::path& exe_dir) {
   std::ifstream in(path);
   if (!in) return keys;
 
-  std::ostringstream toml;
+  // key -> value, in the INI's order. A key given twice keeps its last value: handed to LoadConfig twice,
+  // it made the whole file invalid TOML and every setting in it was silently ignored.
+  std::vector<std::pair<std::string, std::string>> values;
   std::string line;
   int line_number = 0;
   while (std::getline(in, line)) {
@@ -162,7 +167,13 @@ std::vector<std::string> LoadSettingsIni(const std::filesystem::path& exe_dir) {
     if (key.empty()) continue;
     // "max" is the largest scale that still fits in 4K (applied by ApplyResolutionScaleCap).
     if (key == "resolution_scale" && ToLower(value) == "max") value = std::to_string(kMaxScale);
-    toml << key << " = " << TomlString(value) << '\n';
+    const auto same = std::find_if(values.begin(), values.end(), [&](const auto& kv) { return kv.first == key; });
+    if (same != values.end()) {
+      g_twice.push_back(key + " (line " + std::to_string(line_number) + ")");
+      same->second = value;
+      continue;
+    }
+    values.emplace_back(key, value);
     keys.push_back(key);
   }
 
@@ -173,7 +184,7 @@ std::vector<std::string> LoadSettingsIni(const std::filesystem::path& exe_dir) {
                     ("BullyRecomp-ini-" + std::to_string(GetCurrentProcessId()) + ".toml");
   {
     std::ofstream out(temp, std::ios::trunc);
-    out << toml.str();
+    for (const auto& [key, value] : values) out << key << " = " << TomlString(value) << '\n';
   }
   rex::cvar::LoadConfig(temp);
   std::filesystem::remove(temp, error);
@@ -181,6 +192,9 @@ std::vector<std::string> LoadSettingsIni(const std::filesystem::path& exe_dir) {
 }
 
 void ReportUnknownIniKeys(const std::vector<std::string>& keys) {
+  for (const auto& twice : g_twice) {
+    REXLOG_WARN("BullyRecomp.ini: {} is set again; the later value is used", twice);
+  }
   for (const auto& key : keys) {
     if (!rex::cvar::GetFlagInfo(key)) {
       REXLOG_WARN("BullyRecomp.ini: unknown setting '{}' ignored", key);
