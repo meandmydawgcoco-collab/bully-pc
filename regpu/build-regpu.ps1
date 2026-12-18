@@ -18,6 +18,10 @@ $FfxFiles = @('api/internal/gpu/ffx_common_types.h', 'api/internal/gpu/ffx_core.
 $Sdk = (Resolve-Path $Sdk).Path
 if (-not (Test-Path "$Sdk\include\rex\ppc\context.h")) { throw "No ReXGlue SDK in $Sdk." }
 New-Item -ItemType Directory -Force $Work, $Out | Out-Null
+# full paths: git's GIT_CEILING_DIRECTORIES ignores a relative one, and git apply run inside another
+# repository (this one, on GitHub) skips every change it thinks is outside it, without an error
+$Work = (Resolve-Path $Work).Path
+$Out = (Resolve-Path $Out).Path
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 # ReGPU at the pinned commit with the patches applied (fetched again when they change)
@@ -38,8 +42,12 @@ if (-not (Test-Path "$regpu\.bully-patches")) {
     Remove-Item $zip
     $env:GIT_CEILING_DIRECTORIES = $Work
     foreach ($p in $patches) {
-        git -C $regpu apply --whitespace=nowarn $p.FullName
-        if ($LASTEXITCODE) { throw "Applying $($p.Name) failed." }
+        # --verbose names every file; a "Skipped patch" means git left a change out
+        $ErrorActionPreference = 'Continue'  # (git writes its progress to stderr)
+        $said = (git -C $regpu apply --verbose --whitespace=nowarn $p.FullName 2>&1 | ForEach-Object { "$_" }) -join "`n"
+        $ErrorActionPreference = 'Stop'
+        if ($LASTEXITCODE) { throw "Applying $($p.Name) failed:`n$said" }
+        if ($said -match 'Skipped patch' -or $said -notmatch 'Applied patch') { throw "$($p.Name) wasn't applied:`n$said" }
     }
     Set-Content "$regpu\.bully-patches" $stamp
 }
