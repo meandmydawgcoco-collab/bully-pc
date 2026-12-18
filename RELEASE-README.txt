@@ -19,3 +19,9 @@ code), rexglue\ (the ReXGlue SDK), recomplauncher.json, licenses.
 
 More: https://github.com/meandmydawgcoco-collab/bully-pc
 Bully is a trademark of Rockstar Games / Take-Two Interactive. Not affiliated with or endorsed by them.
+
+REQUEST A FEATURE
+Is there something you'd like to see? Open an issue at
+https://github.com/meandmydawgcoco-collab/bully-pc/issues/new
+and describe it. Feature requests are shared across all of these game ports,
+and we'll try to add them to every game, not just this one.

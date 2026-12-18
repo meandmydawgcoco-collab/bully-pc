@@ -1,0 +1,35 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Bully: Scholarship Edition",
+  "wikidata": "Q123039489",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "status": "released",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "ReXGlue",
+  "approach": "One-click builder for BullyRecomp: recompiles the player's own disc on their PC",
+  "original": {
+    "region": "USA"
+  },
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "links": [
+    {
+      "url": "https://github.com/coole42-pixel/BullyRecomp"
+    }
+  ],
+  "help": [
+    "Playtesting and bug reports"
+  ],
+  "maintainers": [
+    {
+      "name": "meandmydawgcoco-collab",
+      "link": "https://github.com/meandmydawgcoco-collab"
+    }
+  ]
+}
