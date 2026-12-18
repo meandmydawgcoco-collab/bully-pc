@@ -80,3 +80,7 @@ and where each one stands.
   through Claude Code.
 
 🤖 Made with [Claude Code](https://claude.com/claude-code).
+
+## Request a feature
+
+Is there something you'd like to see? [Open an issue](https://github.com/meandmydawgcoco-collab/bully-pc/issues/new) and describe it. Feature requests are shared across all of these game ports, and we'll try to add them to every game, not just this one.
