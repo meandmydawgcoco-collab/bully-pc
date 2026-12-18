@@ -21,6 +21,11 @@ and Bully falls back to it when the DLL is missing, won't load, or crashed the l
 | p99 frame time | 94 ms | 22 ms |
 | memory | 1.1 GB | 1.7 GB |
 
+Then the release as players get it (GitHub's zip, the one-click build, `bully_renderer = regpu` in the
+INI, through `Play Bully.exe`), 10 minutes on another route (seed 2): no crash, average 59.2 fps,
+29 of 531 seconds under 55 fps (short dips, the longest 8 s at 41-49 fps on reaching a new area,
+likely shaders being compiled the first time), p99 23 ms, up to 2.5 GB.
+
 Screenshots of both, every 40 s, compared by eye: the same picture (school grounds, fences, students,
 HUD, radar, help text).
 
