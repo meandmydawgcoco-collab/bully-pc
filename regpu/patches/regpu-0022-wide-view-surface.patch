@@ -1,0 +1,67 @@
+diff --git a/include/regpu/regpu.h b/include/regpu/regpu.h
+index 3c2b3cc..554e5d0 100644
+--- a/include/regpu/regpu.h
++++ b/include/regpu/regpu.h
+@@ -185,6 +185,10 @@ void LogCrashContext();
+ // The game draws its 3D view wider than 16:9 itself (a widescreen patch): ReGPU then leaves its
+ // field of view alone instead of widening it (Hor+) at wide resolutions.
+ void SetGameWidescreen(bool on);
++// The surface width (pitch, in pixels) the game draws its full-screen 3D view at when that isn't
++// 1280 (a smaller view scaled up to the screen by a later pass); 0 none. Such passes then widen at
++// wide resolutions as 1280-wide ones do.
++void SetWideSurfaceWidth(uint32_t pitch);
+ // Call when the game has stopped drawing (the window is closing): flushes the shader and pipeline caches.
+ void SaveCaches();
+ // The output (drawing) resolution while the game runs: Config's width and height at start. Taken at
+diff --git a/src/gpu/renderer.cpp b/src/gpu/renderer.cpp
+index b462570..834dadc 100644
+--- a/src/gpu/renderer.cpp
++++ b/src/gpu/renderer.cpp
+@@ -60,6 +60,7 @@ using Microsoft::WRL::ComPtr;
+ 
+ 
+ std::atomic<bool> g_gameWidescreen{ false }; // regpu::SetGameWidescreen
++std::atomic<uint32_t> g_wideSurfaceWidth{ 0 }; // regpu::SetWideSurfaceWidth
+ 
+ namespace
+ {
+@@ -279,7 +280,15 @@ float PassScale()
+ }
+ float ScaleY() { return float(OutputHeight()) / float(kHeight) * g_sceneScale * PassScale(); }
+ float ScaleWide() { return float(OutputWidth()) / float(kWidth) * g_sceneScale * PassScale(); }
+-bool WidePass() { return (gpureg::Get(0x2000 /* RB_SURFACE_INFO */) & 0x3FFF) == kWidth; }
++// A pass of the title's 3D view drawn at another width and scaled to the screen later
++// (regpu::SetWideSurfaceWidth), or a view of its EDRAM in another MSAA mode (a 4x view of half the
++// pitch clears its depth). Widened like a 1280 pass; its flat geometry is screen layers, not HUD.
++bool ViewPass()
++{
++    const uint32_t surface = gpureg::Get(0x2000 /* RB_SURFACE_INFO */), width = g_wideSurfaceWidth.load(std::memory_order_relaxed);
++    return width && (surface & 0x3FFF) * MsaaAcross((surface >> 16) & 3) == width;
++}
++bool WidePass() { return (gpureg::Get(0x2000 /* RB_SURFACE_INFO */) & 0x3FFF) == kWidth || ViewPass(); }
+ float ScaleX() { return WidePass() ? ScaleWide() : ScaleY(); }
+ LONG HostX(LONG v) { return LONG(std::lround(double(v) * ScaleX())); }
+ LONG HostY(LONG v) { return LONG(std::lround(double(v) * ScaleY())); }
+@@ -10168,7 +10177,7 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
+         vc->vwide[0] = gameWidened ? 1.0f : 1.0f / extent;
+         vc->vwide[1] = wide / extent;
+         LiveSwitch &noSqueeze = g_sw_REGPU_NO_HUD_SQUEEZE; // A/B: 2D stretched with the view
+-        vc->vwide[2] = noSqueeze ? 1.0f : 1.0f / wide;
++        vc->vwide[2] = noSqueeze || ViewPass() ? 1.0f : 1.0f / wide;
+         vc->vwide[3] = 1; // set after the textures are bound (below)
+     }
+     if (!vs.info.vertexFetchLayout.empty())
+@@ -10711,7 +10720,7 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
+     // A scissor narrower than the screen in a wide pass clips 2D content (a minimap),
+     // which the vertex shader keeps in the centred 16:9 area: map it the same way. Not for
+     // screen layers (post-processing done in halves would leave a seam).
+-    if (WidePass() && ScaleWide() != ScaleY() && !g_drawSamplesResolve && (scissor.left > 0 || scissor.right < LONG(kWidth)))
++    if (WidePass() && !ViewPass() && ScaleWide() != ScaleY() && !g_drawSamplesResolve && (scissor.left > 0 || scissor.right < LONG(kWidth)))
+     {
+         const double centre = kWidth * ScaleWide() / 2.0, s = ScaleY();
+         hostScissor.left = LONG(std::lround(centre + (scissor.left - double(kWidth) / 2) * s));
+@@ -12250,3 +12259,4 @@ std::string RendererDrawStats()
+ }
+ 
+ void regpu::SetGameWidescreen(bool on) { g_gameWidescreen.store(on, std::memory_order_relaxed); }
++void regpu::SetWideSurfaceWidth(uint32_t pitch) { g_wideSurfaceWidth.store(pitch, std::memory_order_relaxed); }
