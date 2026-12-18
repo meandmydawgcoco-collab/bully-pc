@@ -224,7 +224,13 @@ class BullyrecompApp : public rex::ReXApp {
     });
   }
 
-  void OnShutdown() override { StopCapture(); StopPerf(); }
+  void OnShutdown() override {
+    StopCapture();
+    StopPerf();
+    // a normal quit in the first 30 s isn't a failed ReGPU start
+    std::error_code ignored;
+    std::filesystem::remove(rex::filesystem::GetExecutableFolder() / "regpu-starting.flag", ignored);
+  }
 
   // Override virtual hooks for customization:
   // void OnPostInitLogging() override {}

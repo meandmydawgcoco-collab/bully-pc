@@ -1,5 +1,5 @@
 # Builds the Bully release on GitHub's computers: the one-click launcher, the disc extractor, BullyRecomp's
-# source and the ReXGlue SDK, zipped. NO game files are involved anywhere: players build the game from
+# source, the ReXGlue SDK and the optional ReGPU renderer, zipped. NO game files are involved anywhere: players build the game from
 # their own disc on their own PC. A version tag puts the zip in a draft release to look over first.
 name: Build and release
 
@@ -44,6 +44,18 @@ jobs:
           cargo build --release
       - name: Disc extractor (xdvdfs, built from source)
         run: cargo install xdvdfs-cli --version 0.8.3 --root xdvdfs
+      - name: ReGPU, the optional faster renderer (ReGPU and Bully's glue for it, no game code)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          choco upgrade llvm -y --no-progress
+          choco install ninja -y --no-progress
+          $commit = (Select-String -Path pins.txt -Pattern '^sdk_commit=(.+)$').Matches[0].Groups[1].Value
+          gh release download "sdk-$($commit.Substring(0, 7))" -p "rexglue-sdk-bully-win-amd64.zip" -D regpu-sdk
+          7z x -y regpu-sdk/rexglue-sdk-bully-win-amd64.zip -oregpu-sdk | Out-Null
+          ./regpu/build-regpu.ps1 -Sdk regpu-sdk/rexglue -Out regpu-out -Work regpu-work
+          Get-ChildItem regpu-out
       - name: Assemble
         shell: bash
         env:
@@ -63,6 +75,7 @@ jobs:
           7z x -y sdk/rexglue-sdk-bully-win-amd64.zip -o$out > /dev/null
           cp "launcher/target/release/PlayBully.exe" "$out/Play Bully.exe"
           cp xdvdfs/bin/xdvdfs.exe $out/
+          cp -r regpu-out $out/regpu
           cp recomplauncher.json $out/
           cp RELEASE-README.txt $out/README.txt
           cp LICENSE $out/LICENSE.txt

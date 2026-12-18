@@ -12,10 +12,16 @@ Bully: Scholarship Edition (USA, .iso).
 Settings: BullyRecomp.ini in %LOCALAPPDATA%\bully-pc (made on the first start, with comments).
 Portable: put a file named portable.txt next to Play Bully.exe to keep everything in this folder.
 
+Faster renderer (experimental): on handhelds and other low-power PCs, set
+   bully_renderer = regpu
+in BullyRecomp.ini (in [Graphics]) for about twice the frame rate. Set it back to standard to return.
+If it ever fails to start, the next start uses the standard renderer by itself.
+
 Controller: as on the Xbox 360. Keyboard: WASD move, arrows camera, Space = A.
 
 Inside: Play Bully.exe (the launcher), xdvdfs.exe (reads the disc image), source\ (BullyRecomp's
-code), rexglue\ (the ReXGlue SDK), recomplauncher.json, licenses.
+code), rexglue\ (the ReXGlue SDK), regpu\ (the optional ReGPU renderer), recomplauncher.json,
+licenses.
 
 More: https://github.com/meandmydawgcoco-collab/bully-pc
 Bully is a trademark of Rockstar Games / Take-Two Interactive. Not affiliated with or endorsed by them.

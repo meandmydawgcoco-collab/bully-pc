@@ -1,0 +1,122 @@
+diff --git a/src/gpu/renderer.cpp b/src/gpu/renderer.cpp
+index 834dadc..44d8aa7 100644
+--- a/src/gpu/renderer.cpp
++++ b/src/gpu/renderer.cpp
+@@ -5967,12 +5967,15 @@ IndexListEntry* CachedIndexList(uint32_t initiator, uint32_t dmaBase, uint32_t d
+ // Origin (screen rows) and screen rectangle of the tile pass being replayed.
+ struct TileState
+ {
++    int originX = 0; // tiles side by side (Bully's 2x2 predicated tiles start at column 640 too)
+     int originY = 0;
+     D3D12_RECT rect{ 0, 0, 1 << 14, 1 << 14 };
+     uint32_t surface = ~0u; // RB_SURFACE_INFO of the tiled pass (~0: any)
+ };
+ thread_local TileState g_tile;
+ static LiveSwitch g_noForeignTile("REGPU_NO_FOREIGN_TILE"); // A/B for the paint-editor tile fix
++// Tiles side by side: a tile-relative draw lands at the tile's column as well as its row. REGPU_NO_TILE_COLUMN_SHIFT=1: rows only.
++static LiveSwitch g_noTileColumnShift("REGPU_NO_TILE_COLUMN_SHIFT");
+ 
+ // Tiling: each tile pass is shifted into EDRAM by the window offset and
+ // clipped to the tile. We render in screen space, so draws (and resolves)
+@@ -7340,8 +7343,15 @@ void Resolve()
+         // (Only for a rectangle narrower than the image: full-width rows are a tall pass's tiles, which
+         // FH1's scene resolves are too, at the tile's own row.)
+         const bool placedInImage = imageBase && rect.top > 0 && uint32_t(rect.bottom) <= declaredHeight && uint32_t(rect.right - rect.left) < pitch;
++        // Tiles side by side (Bully's 2x2 predicated tiles: 640x384 each in a 1280x720 image): a resolve
++        // always writes the 32x32-texel tiled layout, so a tile starting at column x lands x / 32 blocks of
++        // 32 * 32 texels into its row of blocks. Only the rows were taken off before, so the right-hand tiles
++        // became images of their own and the front buffer showed the left half. REGPU_NO_TILE_COLUMNS=1: as before.
++        static LiveSwitch noTileColumns("REGPU_NO_TILE_COLUMNS");
++        const uint32_t columnBytes = !placedInImage && !noTileColumns && rect.left > 0 && rect.left % 32 == 0
++            ? uint32_t(rect.left) * 32 * (noTileBpp ? 4 : guestBpp) : 0;
+         uint32_t base = placedInImage ? gpureg::Get(RB_COPY_DEST_BASE) & 0x1FFFFFFF
+-                                      : ((gpureg::Get(RB_COPY_DEST_BASE) & 0x1FFFFFFF) - uint32_t(rect.top) * pitch * (noTileBpp ? 4 : guestBpp)) & 0x1FFFFFFF;
++                                      : ((gpureg::Get(RB_COPY_DEST_BASE) & 0x1FFFFFFF) - uint32_t(rect.top) * pitch * (noTileBpp ? 4 : guestBpp) - columnBytes) & 0x1FFFFFFF;
+         const uint32_t width = std::clamp<uint32_t>(pitch, 1, std::max<uint32_t>(kWidth, BigPassSize()));
+         // Taller than the screen is possible: a 1024x1024 target drawn as tall passes is resolved
+         // 720 rows at a time and sampled as 1024 rows. The texture keeps all its rows (clamped to
+@@ -7529,7 +7539,10 @@ void Resolve()
+         lc.colorHi = gpureg::Get(RB_COLOR_CLEAR), lc.colorLo = gpureg::Get(RB_COLOR_CLEAR_LO), lc.depthValue = gpureg::Get(RB_DEPTH_CLEAR);
+         lc.colorFormat = (gpureg::Get(RB_COLOR_INFO) >> 16) & 0xF, lc.depthFloat = (gpureg::Get(RB_DEPTH_INFO) >> 16) & 1;
+     }
+-    if (!noClearExtend && !merged && surfacePitch && uint32_t(rect.right - rect.left) >= std::min<uint32_t>(surfacePitch, kWidth) && rect.left == 0)
++    // (Tiles side by side too: Bully's top-right tile's clear readies the bottom-right one. Kept to the
++    // left column, the bottom-right tile drew over the last frame's depth and showed only the sky.)
++    if (!noClearExtend && !merged && surfacePitch && uint32_t(rect.right - rect.left) >= std::min<uint32_t>(surfacePitch, kWidth) &&
++        (rect.left == 0 || !g_noTileColumnShift))
+         clearRect.bottom = PassHeight();
+     if ((control >> 8) & 1) // colour clear (ARGB)
+     {
+@@ -9361,9 +9374,11 @@ void RendererTrackTile(RendererTile& tile)
+     const D3D12_RECT scissor = WindowScissor();
+     const uint32_t offsetReg = gpureg::Get(PA_SC_WINDOW_OFFSET);
+     const int32_t wy = ((gpureg::Get(PA_SU_SC_MODE_CNTL) >> 16) & 1) ? int32_t((offsetReg >> 16) << 17) >> 17 : 0;
++    const int32_t wx = ((gpureg::Get(PA_SU_SC_MODE_CNTL) >> 16) & 1) && !g_noTileColumnShift ? int32_t(offsetReg << 17) >> 17 : 0;
+     const bool full = scissor.left <= 0 && scissor.top <= 0 && scissor.right >= LONG(PassWidth()) && scissor.bottom >= LONG(PassHeight());
+     if (!full)
+     {
++        tile.originX = -wx;
+         tile.originY = -wy;
+         tile.rect[0] = scissor.left;
+         tile.rect[1] = scissor.top;
+@@ -9404,6 +9419,7 @@ void RendererForceTileWiden(bool set, bool widened, const int32_t rect[4])
+ 
+ void RendererSetTile(const RendererTile& tile)
+ {
++    g_tile.originX = tile.originX;
+     g_tile.originY = tile.originY;
+     g_tile.rect = { tile.rect[0], tile.rect[1], tile.rect[2], tile.rect[3] };
+ }
+@@ -10624,10 +10640,11 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
+     // reset the window offset to zero and use tile-relative coordinates instead:
+     // those land in the current tile, so shift them by the tile's origin.
+     D3D12_RECT scissor = WindowScissor();
+-    float shiftY = 0;
++    float shiftX = 0, shiftY = 0;
+     {
+         const uint32_t offsetReg = gpureg::Get(PA_SC_WINDOW_OFFSET);
+         const int32_t wy = ((gpureg::Get(PA_SU_SC_MODE_CNTL) >> 16) & 1) ? int32_t((offsetReg >> 16) << 17) >> 17 : 0;
++        const int32_t wx = ((gpureg::Get(PA_SU_SC_MODE_CNTL) >> 16) & 1) && !g_noTileColumnShift ? int32_t(offsetReg << 17) >> 17 : 0;
+         const bool full = scissor.left <= 0 && scissor.top <= 0 && scissor.right >= LONG(PassWidth()) && scissor.bottom >= LONG(PassHeight());
+         // REGPU_TRACE_TILES=1: draws per frame in tile passes (by tile rectangle) and full ones.
+         if (LiveSwitch &traceTiles = g_sw_REGPU_TRACE_TILES; traceTiles)
+@@ -10657,6 +10674,7 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
+         if (!full || TileMerge::t_widened)
+         {
+             // (A merged first tile is the tile pass now: its draws are not shifted into an older tile.)
++            g_tile.originX = -wx;
+             g_tile.originY = -wy;
+             g_tile.rect = scissor;
+             g_tile.surface = gpureg::Get(RB_SURFACE_INFO);
+@@ -10667,8 +10685,9 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
+         // third (the rest of the picture was black).
+         // Another MSAA view of the tiled surface itself (stencil clears of a composite) is still
+         // tile-relative.
+-        else if (g_tile.originY != 0 && (g_tile.surface == ~0u || g_tile.surface == gpureg::Get(RB_SURFACE_INFO) || (!g_noForeignTile && ForeignNativeMsaa() >= 0)))
++        else if ((g_tile.originY != 0 || g_tile.originX != 0) && (g_tile.surface == ~0u || g_tile.surface == gpureg::Get(RB_SURFACE_INFO) || (!g_noForeignTile && ForeignNativeMsaa() >= 0)))
+         {
++            shiftX = float(g_tile.originX + wx);
+             shiftY = float(g_tile.originY + wy);
+             scissor.left = std::max(scissor.left, g_tile.rect.left);
+             scissor.top = std::max(scissor.top, g_tile.rect.top);
+@@ -10676,7 +10695,7 @@ void DrawImpl(uint32_t initiator, uint32_t dmaBase, uint32_t dmaSize)
+             scissor.bottom = std::min(scissor.bottom, g_tile.rect.bottom);
+         }
+     }
+-    const D3D12_VIEWPORT vp{ 0, shiftY * ScaleY(), float(PassWidth()) * ScaleX(), float(PassHeight()) * ScaleY(), 0, 1 };
++    const D3D12_VIEWPORT vp{ shiftX * ScaleX(), shiftY * ScaleY(), float(PassWidth()) * ScaleX(), float(PassHeight()) * ScaleY(), 0, 1 };
+     if (scissor.right <= scissor.left || scissor.bottom <= scissor.top)
+     {
+         TraceSkip("empty scissor", initiator);
+diff --git a/src/gpu/renderer.h b/src/gpu/renderer.h
+index 1d579ff..24a0a2f 100644
+--- a/src/gpu/renderer.h
++++ b/src/gpu/renderer.h
+@@ -35,6 +35,7 @@ bool RendererTracing();
+ #include <functional>
+ struct RendererTile
+ {
++    int32_t originX = 0; // (tiles side by side: Bully's 2x2)
+     int32_t originY = 0;
+     int32_t rect[4] = { 0, 0, 1 << 14, 1 << 14 };
+ };

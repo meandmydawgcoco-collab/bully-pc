@@ -52,6 +52,25 @@ What BullyRecomp itself covers, and its own measurements, are in its
 texture filtering, FXAA, keyboard and mouse controls, and more. RecompLauncher shows the main ones on
 the game's page.
 
+### Faster renderer (experimental)
+
+On low-power PCs such as handhelds, the standard renderer can't keep Bully at 60 fps. There's a second
+one, [ReGPU](https://github.com/zer0ducksgiven/ReGPU), that is about twice as fast. To try it, set
+`bully_renderer = regpu` in `BullyRecomp.ini` (in the `[Graphics]` part), or pick **Renderer: ReGPU**
+on the game's page in RecompLauncher. Put `standard` back to return. If ReGPU ever fails to start,
+the next start uses the standard renderer by itself.
+
+Measured on a ROG Xbox Ally X (1280x720 window, 3 minutes of the same automatic play):
+
+| | Standard | ReGPU |
+|---|---|---|
+| Average fps | 28.8 | 59.6 |
+| Seconds under 55 fps | 174 of 174 | 4 of 173 |
+| Slowest 1% of frames | 94 ms | 22 ms |
+
+It's new: if something looks wrong with ReGPU that's right with the standard renderer, please
+[open an issue](https://github.com/meandmydawgcoco-collab/bully-pc/issues/new) with a screenshot.
+
 ## Controls
 
 A controller works as on the Xbox 360. Keyboard: WASD to move, arrow keys for the camera, Space = A.
@@ -76,6 +95,9 @@ and where each one stands.
   itself, its fixes and its tools.
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk): the Xbox 360 recompiler and runtime.
 - [xdvdfs](https://github.com/antangelo/xdvdfs) (MIT): reads the disc image.
+- [ReGPU](https://github.com/zer0ducksgiven/ReGPU) (MIT): the optional faster renderer, with the
+  ReXGlue plugin and patches from [ssx-recomp](https://github.com/AmarilloNL/ssx-recomp) (MIT) and
+  AMD's FidelityFX FSR 1 shaders (MIT).
 - This launcher, its packaging and the playtesting: meandmydawgcoco-collab, made with Claude (Anthropic)
   through Claude Code.
 

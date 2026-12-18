@@ -546,6 +546,8 @@ fn play(places: &Places) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&logs);
     let ini = places.data.join("BullyRecomp.ini");
     no_unlimited_frame_rate(&ini);
+    add_renderer_choice(&ini);
+    copy_renderer_files(places);
     let mut command = Command::new(&exe);
     command
         .arg(format!("--game_data_root={}", places.game().display()))
@@ -574,6 +576,68 @@ fn no_unlimited_frame_rate(ini: &Path) {
     }
 }
 
+/// The optional ReGPU renderer (rexgpu-regpu.dll and the shader compiler it uses) goes beside the game, where
+/// the game looks for it. Copied on every start, so an update reaches a game that was built before.
+fn copy_renderer_files(places: &Places) {
+    let from = places.install.join("regpu");
+    let Ok(files) = std::fs::read_dir(&from) else { return };
+    for file in files.flatten() {
+        let path = file.path();
+        if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("dll")) {
+            continue;
+        }
+        let to = places.build().join(file.file_name());
+        let same = match (std::fs::metadata(&path), std::fs::metadata(&to)) {
+            (Ok(a), Ok(b)) => a.len() == b.len() && a.modified().ok() == b.modified().ok(),
+            _ => false,
+        };
+        if !same && std::fs::copy(&path, &to).is_err() {
+            println!("Couldn't copy {} beside the game: the fast renderer may not be there.", path.display());
+        }
+    }
+}
+
+/// An INI from an older version has no renderer line: one is added (still the standard renderer), so the
+/// choice is there to change.
+fn add_renderer_choice(ini: &Path) {
+    let Ok(text) = std::fs::read_to_string(ini) else { return };
+    if let Some(added) = with_renderer_choice(&text) {
+        let tmp = ini.with_extension("ini.tmp");
+        if std::fs::write(&tmp, added).is_ok() {
+            let _ = std::fs::rename(&tmp, ini);
+        }
+    }
+}
+
+fn with_renderer_choice(text: &str) -> Option<String> {
+    let has = text.lines().any(|line| {
+        let line = line.split([';', '#']).next().unwrap_or("");
+        line.split_once('=').is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("bully_renderer"))
+    });
+    if has {
+        return None;
+    }
+    // in [Graphics], where RecompLauncher's Renderer setting looks for it (a second copy elsewhere would be
+    // the same setting twice, which the game refuses)
+    const CHOICE: [&str; 3] = [
+        "; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on",
+        "; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.",
+        "bully_renderer = standard",
+    ];
+    let mut lines: Vec<&str> = text.lines().collect();
+    match lines.iter().position(|line| line.trim().eq_ignore_ascii_case("[graphics]")) {
+        Some(at) => lines.splice(at + 1..at + 1, CHOICE),
+        None => {
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push("");
+            }
+            lines.push("[Graphics]");
+            lines.splice(lines.len()..lines.len(), CHOICE)
+        }
+    };
+    Some(lines.join("\n") + "\n")
+}
+
 fn with_frame_limit(text: &str) -> Option<String> {
     let mut changed = false;
     let lines: Vec<String> = text
@@ -600,6 +664,19 @@ fn pause() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_choice_added_once() {
+        let old = "[Graphics]\nresolution_scale = 1\n\n[Audio]\naudio_mute = false\n";
+        let added = with_renderer_choice(old).unwrap();
+        assert!(added.starts_with("[Graphics]\n; Renderer"));
+        assert!(added.contains("\nbully_renderer = standard\nresolution_scale = 1\n\n[Audio]\naudio_mute = false\n"));
+        assert_eq!(with_renderer_choice(&added), None);
+        assert_eq!(with_renderer_choice("bully_renderer = regpu ; mine\n"), None);
+        // a comment that only mentions it doesn't count; with no [Graphics], one is added
+        let bare = with_renderer_choice("; bully_renderer = regpu\n").unwrap();
+        assert!(bare.ends_with("\n[Graphics]\n; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on\n; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.\nbully_renderer = standard\n"));
+    }
 
     #[test]
     fn frame_limit_off_goes_back_to_60() {

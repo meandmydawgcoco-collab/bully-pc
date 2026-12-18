@@ -51,6 +51,29 @@
   ],
   "settings": [
     {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Graphics",
+      "help": "Standard is the default. ReGPU is experimental and about twice as fast on low-power PCs such as handhelds. If it fails to start, the next start uses Standard by itself.",
+      "choices": [
+        {
+          "label": "Standard",
+          "set": {
+            "Graphics/bully_renderer": "standard"
+          }
+        },
+        {
+          "label": "ReGPU (faster, experimental)",
+          "set": {
+            "Graphics/bully_renderer": "regpu"
+          }
+        }
+      ],
+      "defaults": {
+        "Graphics/bully_renderer": "standard"
+      }
+    },
+    {
       "id": "scale",
       "label": "Resolution",
       "group": "Graphics",

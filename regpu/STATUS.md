@@ -1,26 +1,50 @@
-# ReGPU for Bully: experimental, not in a release yet
+# ReGPU for Bully: the optional faster renderer (since v0.1.4)
 
 An optional renderer: [ReGPU](https://github.com/zer0ducksgiven/ReGPU) (Xbox 360 GPU on Direct3D 12) as a
 ReXGlue GPU plugin, `rexgpu-regpu.dll`. Picked with `bully_renderer = regpu` in BullyRecomp.ini `[Graphics]`
-(or `--bully_renderer regpu`); the standard renderer stays the default, and Bully falls back to it when the
-DLL is missing, won't load, or crashed the last start (`regpu-starting.flag`).
+(or RecompLauncher's Renderer setting, or `--bully_renderer regpu`); the standard renderer stays the default,
+and Bully falls back to it when the DLL is missing, won't load, or crashed the last start
+(`regpu-starting.flag`).
 
-- `regpu/`: the plugin (adapted from ssx-recomp's, MIT), ssx-recomp's ReGPU patches, `build-regpu.ps1`.
+- `regpu/`: the plugin (adapted from ssx-recomp's, MIT), ssx-recomp's ReGPU patches 0001-0022, our
+  0023, `build-regpu.ps1`.
 - `bullyrecomp-changes/src/BullyRecomp_app.h`: the `bully_renderer` setting and the fallback.
+- `bullyrecomp-changes/src/settings_ini.cpp`: the setting in the default INI.
 
-## Measured (2026-12-18, ROG Xbox Ally X, 1280x720 window, autoplay wander seed 1, after 60 s)
+## Measured (2026-12-18, ROG Xbox Ally X on mains power, 1280x720 window, autoplay wander seed 1, from 60 s)
 
 | | standard | ReGPU |
 |---|---|---|
-| average fps | 25.1 | 59.8 |
-| seconds under 55 fps (of 183) | 183 | 1 |
-| p99 frame time | 110 ms | 21 ms |
-| memory | 0.9 GB | 1.6-3.0 GB |
+| average fps | 28.8 | 59.6 |
+| lowest 1-second fps | 18.0 | 46.0 |
+| seconds under 55 fps | 174 of 174 | 4 of 173 |
+| p99 frame time | 94 ms | 22 ms |
+| memory | 1.1 GB | 1.7 GB |
 
-## Blocker: the picture
+Screenshots of both, every 40 s, compared by eye: the same picture (school grounds, fences, students,
+HUD, radar, help text).
 
-Bully draws each frame in 4 tiles (predicated tiling), 2x2: `[0,0-640,384]`, `[0,384-640,720]`,
-`[640,0-1280,384]`, `[640,384-1280,720]` (`REGPU_TRACE_TILES=1`). With ReGPU the left two come out right,
-the top-right one is shown at the wrong size and the bottom-right one is black. Same with
-`REGPU_DRAW_THREAD=0` (TileMerge on), `REGPU_NO_TILE_MERGE=1` and `--bully_motion_blur=false`.
-The fix belongs in ReGPU's tile resolve / TileMerge for a 2x2 layout (its notes mention PGR4's tiles).
+## The picture fix: `regpu-0023-tiles-side-by-side.patch`
+
+Bully draws each frame's scene in 4 tiles (predicated tiling), 2x2: `[0,0-640,384]`, `[0,384-640,720]`,
+`[640,0-1280,384]`, `[640,384-1280,720]` (`REGPU_TRACE_TILES=1`). ReGPU (like the games it was made with)
+expected tiles stacked top to bottom only. Before the patch the left two tiles came out right, the
+top-right one at the wrong size and the bottom-right one black. Three changes, in `src/gpu/renderer.cpp`:
+
+1. **Resolve destination.** A resolve's base address is the tile's place in the 32x32-texel tiled image;
+   only the rows above the tile were taken off to find the image's base, so the right-hand tiles became
+   images of their own. The tile's columns (`left * 32 * bytes per pixel`) are taken off too.
+   Off switch: `REGPU_NO_TILE_COLUMNS=1`.
+2. **Tile-relative draws.** Draws that reset the window offset and draw in tile coordinates were moved
+   down to the tile's row; now across to its column too (`TileState::originX`, viewport X).
+   Off switch: `REGPU_NO_TILE_COLUMN_SHIFT=1`.
+3. **Clear after a tile's resolve.** It readies the EDRAM for the next tile, drawn lower on the same host
+   surface, so it was extended to the bottom, but only for tiles starting at column 0. The top-right
+   tile's clear now readies the bottom-right one; before, that tile drew over the last frame's depth and
+   showed only the sky gradient. (Also under `REGPU_NO_TILE_COLUMN_SHIFT`.)
+
+None of these change anything for a game whose tiles all start at column 0.
+
+## Not tested yet
+
+Cutscenes, interiors, night and rain with ReGPU (the automatic play wanders the school grounds by day).
