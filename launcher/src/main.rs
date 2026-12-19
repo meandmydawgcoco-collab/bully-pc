@@ -166,6 +166,9 @@ fn prepare(places: &Places, iso: &Path) -> Result<(), String> {
         .arg("-B")
         .arg(places.build())
         .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_STANDARD=23"])
+        // CMake's first "does the compiler work" test builds in Debug, which links msvcrtd.lib: the libraries xwin
+        // downloads (for PCs w/o Visual Studio) have only the release one, so the setup failed there (issue #4)
+        .arg("-DCMAKE_TRY_COMPILE_CONFIGURATION=Release")
         .arg(format!("-DCMAKE_MAKE_PROGRAM={}", cm(&tools.ninja)))
         .arg(format!("-DCMAKE_C_COMPILER={}", cm(&tools.llvm.join("clang.exe"))))
         .arg(format!("-DCMAKE_CXX_COMPILER={}", cm(&tools.llvm.join("clang++.exe"))))
