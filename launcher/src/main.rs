@@ -548,6 +548,7 @@ fn play(places: &Places) -> Result<(), String> {
     no_unlimited_frame_rate(&ini);
     add_renderer_choice(&ini);
     copy_renderer_files(places);
+    let renderer = automatic_renderer(&ini);
     let mut command = Command::new(&exe);
     command
         .arg(format!("--game_data_root={}", places.game().display()))
@@ -557,6 +558,12 @@ fn play(places: &Places) -> Result<(), String> {
         .arg(format!("--log_file={}", logs.join("bully.log").display()))
         .current_dir(&places.data);
     let extra: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--game=") && a != "--play" && a != "--prepare").collect();
+    // Automatic: a command-line flag wins over the INI, so the game gets the renderer picked for this PC
+    if let Some(renderer) = renderer {
+        if !extra.iter().any(|a| a.starts_with("--bully_renderer")) {
+            command.arg(format!("--bully_renderer={renderer}"));
+        }
+    }
     command.args(extra);
     println!("Starting Bully...");
     let status = command.status().map_err(|e| format!("the game couldn't start: {e}"))?;
@@ -597,11 +604,12 @@ fn copy_renderer_files(places: &Places) {
     }
 }
 
-/// An INI from an older version has no renderer line: one is added (still the standard renderer), so the
-/// choice is there to change.
+/// An INI from an older version has no renderer line: one is added (Automatic), so the choice is there to
+/// change. One that still has v0.1.4's untouched default (standard, under its "(the default)" comment) moves to
+/// Automatic once: Bully runs at about 30 fps on handhelds with the standard renderer, and at 60 with ReGPU.
 fn add_renderer_choice(ini: &Path) {
     let Ok(text) = std::fs::read_to_string(ini) else { return };
-    if let Some(added) = with_renderer_choice(&text) {
+    if let Some(added) = with_renderer_choice(&text).or_else(|| with_old_default_moved(&text)) {
         let tmp = ini.with_extension("ini.tmp");
         if std::fs::write(&tmp, added).is_ok() {
             let _ = std::fs::rename(&tmp, ini);
@@ -619,11 +627,6 @@ fn with_renderer_choice(text: &str) -> Option<String> {
     }
     // in [Graphics], where RecompLauncher's Renderer setting looks for it (a second copy elsewhere would be
     // the same setting twice, which the game refuses)
-    const CHOICE: [&str; 3] = [
-        "; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on",
-        "; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.",
-        "bully_renderer = standard",
-    ];
     let mut lines: Vec<&str> = text.lines().collect();
     match lines.iter().position(|line| line.trim().eq_ignore_ascii_case("[graphics]")) {
         Some(at) => lines.splice(at + 1..at + 1, CHOICE),
@@ -636,6 +639,74 @@ fn with_renderer_choice(text: &str) -> Option<String> {
         }
     };
     Some(lines.join("\n") + "\n")
+}
+
+const CHOICE: [&str; 4] = [
+    "; Renderer: auto (the default: regpu on PCs with only built-in graphics, such as handhelds, standard",
+    "; with a graphics card), standard, or regpu (ReGPU: about twice as fast, experimental). If regpu fails",
+    "; to start, the next launch goes back to standard by itself.",
+    "bully_renderer = auto",
+];
+
+/// v0.1.4 wrote `bully_renderer = standard` under this comment; still that way, it becomes Automatic
+fn with_old_default_moved(text: &str) -> Option<String> {
+    const OLD: [&str; 3] = [
+        "; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on",
+        "; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.",
+        "bully_renderer = standard",
+    ];
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines.windows(3).position(|w| w.iter().zip(OLD).all(|(line, old)| line.trim() == old))?;
+    let mut moved: Vec<&str> = lines[..at].to_vec();
+    moved.extend(CHOICE);
+    moved.extend(&lines[at + 3..]);
+    Some(moved.join("\n") + "\n")
+}
+
+/// `bully_renderer = auto` (or none at all) picks for this PC: ReGPU when every graphics adapter is built into
+/// the processor (handhelds, thin laptops), where the standard renderer manages about 30 fps; the standard one
+/// with a graphics card. None when the INI names a renderer itself.
+fn automatic_renderer(ini: &Path) -> Option<&'static str> {
+    let text = std::fs::read_to_string(ini).unwrap_or_default();
+    let chosen = text.lines().find_map(|line| {
+        let line = line.split([';', '#']).next().unwrap_or("");
+        let (key, value) = line.split_once('=')?;
+        key.trim().eq_ignore_ascii_case("bully_renderer").then(|| value.trim().trim_matches('"').to_ascii_lowercase())
+    });
+    if chosen.as_deref().is_some_and(|c| c != "auto" && !c.is_empty()) {
+        return None;
+    }
+    let names = graphics_adapters();
+    let pick = if names.is_empty() || names.iter().any(|name| is_graphics_card(name)) { "standard" } else { "regpu" };
+    println!("Renderer: automatic, {pick} for {}", if names.is_empty() { "this PC".to_string() } else { names.join(" + ") });
+    Some(pick)
+}
+
+fn graphics_adapters() -> Vec<String> {
+    let Ok(out) = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.to_ascii_lowercase().contains("basic display"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// a separate graphics card, by its name: GeForce / RTX / GTX / Quadro, Radeon RX / Pro / VII, Intel Arc A / B
+fn is_graphics_card(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let words: Vec<&str> = name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty() && *w != "tm" && *w != "r").collect();
+    let after = |first: &str, next: &[&str]| {
+        words.windows(2).any(|w| w[0] == first && next.iter().any(|n| w[1].starts_with(n)))
+    };
+    words.iter().any(|w| matches!(*w, "geforce" | "rtx" | "gtx" | "quadro" | "titan" | "tesla"))
+        || after("radeon", &["rx", "pro", "vii", "r9", "r7", "hd"])
+        || (after("arc", &["a", "b"]) && !name.contains("arc(tm) graphics") && !name.contains("arc graphics"))
 }
 
 fn with_frame_limit(text: &str) -> Option<String> {
@@ -670,12 +741,33 @@ mod tests {
         let old = "[Graphics]\nresolution_scale = 1\n\n[Audio]\naudio_mute = false\n";
         let added = with_renderer_choice(old).unwrap();
         assert!(added.starts_with("[Graphics]\n; Renderer"));
-        assert!(added.contains("\nbully_renderer = standard\nresolution_scale = 1\n\n[Audio]\naudio_mute = false\n"));
+        assert!(added.contains("\nbully_renderer = auto\nresolution_scale = 1\n\n[Audio]\naudio_mute = false\n"));
         assert_eq!(with_renderer_choice(&added), None);
         assert_eq!(with_renderer_choice("bully_renderer = regpu ; mine\n"), None);
         // a comment that only mentions it doesn't count; with no [Graphics], one is added
         let bare = with_renderer_choice("; bully_renderer = regpu\n").unwrap();
-        assert!(bare.ends_with("\n[Graphics]\n; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on\n; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.\nbully_renderer = standard\n"));
+        assert!(bare.ends_with(&format!("\n[Graphics]\n{}\n", CHOICE.join("\n"))));
+    }
+
+    #[test]
+    fn old_default_becomes_automatic_once() {
+        let old = "[Graphics]\n; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on\n; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.\nbully_renderer = standard\nresolution_scale = 1\n";
+        let moved = with_old_default_moved(old).unwrap();
+        assert_eq!(moved, format!("[Graphics]\n{}\nresolution_scale = 1\n", CHOICE.join("\n")));
+        assert_eq!(with_old_default_moved(&moved), None);
+        assert_eq!(with_renderer_choice(&moved), None);
+        // a standard chosen without the old comment above it stays
+        assert_eq!(with_old_default_moved("[Graphics]\nbully_renderer = standard\n"), None);
+    }
+
+    #[test]
+    fn graphics_cards_by_name() {
+        for card in ["NVIDIA GeForce RTX 4060 Ti", "AMD Radeon(TM) RX 6550M", "AMD Radeon RX 7900 XTX", "Intel(R) Arc(TM) A770 Graphics", "NVIDIA RTX A2000", "AMD Radeon Pro W6800"] {
+            assert!(is_graphics_card(card), "{card}");
+        }
+        for built_in in ["AMD Radeon(TM) Graphics", "AMD Radeon 890M Graphics", "AMD Radeon 780M Graphics", "Intel(R) UHD Graphics", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "AMD Custom GPU 0405", "AMD Radeon(TM) 8060S Graphics"] {
+            assert!(!is_graphics_card(built_in), "{built_in}");
+        }
     }
 
     #[test]

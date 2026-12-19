@@ -17,6 +17,7 @@
 #include <vector>
 #include <unordered_map>
 #include <windows.h>
+#include <d3d12.h>
 #include <mmsystem.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -35,8 +36,9 @@ extern std::atomic<uint64_t> g_bully_swap_count;
 // QPC timestamps of recent guest swaps, indexed by swap count modulo the ring size.
 inline constexpr uint64_t kBullySwapRing = 1024;
 extern int64_t g_bully_swap_qpc[kBullySwapRing];
-REXCVAR_DEFINE_STRING(bully_renderer, "standard", "Graphics",
-                      "standard (ReXGlue's renderer) or regpu (ReGPU, experimental: rexgpu-regpu.dll beside the exe)");
+REXCVAR_DEFINE_STRING(bully_renderer, "auto", "Graphics",
+                      "auto (Play Bully.exe picks regpu for built-in graphics), standard (ReXGlue's renderer) or "
+                      "regpu (ReGPU, experimental: rexgpu-regpu.dll beside the exe)");
 REXCVAR_DECLARE(std::string, bully_capture_dir);
 REXCVAR_DECLARE(int32_t, bully_capture_interval_s);
 REXCVAR_DECLARE(int32_t, bully_capture_max);
@@ -44,6 +46,25 @@ REXCVAR_DECLARE(bool, bully_gpu_diagnostics);
 REXCVAR_DECLARE(std::string, bully_perf_log);
 REXCVAR_DECLARE(bool, bully_profile);
 REXCVAR_DECLARE(std::string, bully_profile_thread);
+
+// Whether the default Direct3D 12 adapter supports rasterizer-ordered views; true when it can't be told
+// (no D3D12, no device), so only a definite "no" changes anything.
+inline bool GpuHasRasterizerOrderedViews() {
+  HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
+  if (!d3d12) return true;
+  auto create = reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d12, "D3D12CreateDevice"));
+  bool rov = true;
+  ID3D12Device* device = nullptr;
+  if (create && SUCCEEDED(create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
+                                 reinterpret_cast<void**>(&device))) && device) {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options)))) {
+      rov = options.ROVsSupported != FALSE;
+    }
+    device->Release();
+  }
+  return rov;
+}
 
 class BullyrecompApp : public rex::ReXApp {
  public:
@@ -58,12 +79,21 @@ class BullyrecompApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
     // The renderer: bully_renderer = standard (ReXGlue's, the default) or regpu (ReGPU, experimental,
     // rexgpu-regpu.dll beside the exe). --gpu_plugin= on the command line still wins.
-    if (config.gpu_plugin.empty()) {
+    const bool plugin_given = !config.gpu_plugin.empty();
+    if (!plugin_given) {
       config.gpu_plugin = REXCVAR_GET(bully_renderer) == "regpu" ? "regpu" : "xenos";
+    }
+    std::error_code error;
+    // A graphics card without rasterizer-ordered views (Radeon RX 400/500 and older ones) shows the 3D world
+    // black with the standard renderer (only the HUD draws): ReGPU doesn't need them, so it's used there.
+    if (!plugin_given && config.gpu_plugin == "xenos" && !GpuHasRasterizerOrderedViews() &&
+        std::filesystem::exists(rex::filesystem::GetExecutableFolder() / "rexgpu-regpu.dll", error)) {
+      REXLOG_WARN("This graphics card has no rasterizer-ordered views, which the standard renderer needs "
+                  "for the 3D world: using ReGPU");
+      config.gpu_plugin = "regpu";
     }
     // A ReGPU start that crashed (its marker is still there) goes back to the standard renderer once.
     const auto marker = rex::filesystem::GetExecutableFolder() / "regpu-starting.flag";
-    std::error_code error;
     if (config.gpu_plugin == "regpu" && std::filesystem::exists(marker, error)) {
       std::filesystem::remove(marker, error);
       REXLOG_WARN("ReGPU didn't start last time: using the standard renderer this time");

@@ -54,8 +54,14 @@
       "id": "renderer",
       "label": "Renderer",
       "group": "Graphics",
-      "help": "Standard is the default. ReGPU is experimental and about twice as fast on low-power PCs such as handhelds. If it fails to start, the next start uses Standard by itself.",
+      "help": "Automatic uses ReGPU on PCs with only built-in graphics, such as handhelds (about twice as fast there, so 60 fps), and Standard with a graphics card. ReGPU is newer: if it fails to start, the next start uses Standard by itself.",
       "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "Graphics/bully_renderer": "auto"
+          }
+        },
         {
           "label": "Standard",
           "set": {
@@ -70,7 +76,7 @@
         }
       ],
       "defaults": {
-        "Graphics/bully_renderer": "standard"
+        "Graphics/bully_renderer": "auto"
       }
     },
     {

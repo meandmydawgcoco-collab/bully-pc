@@ -55,10 +55,13 @@ the game's page.
 ### Faster renderer (experimental)
 
 On low-power PCs such as handhelds, the standard renderer can't keep Bully at 60 fps. There's a second
-one, [ReGPU](https://github.com/zer0ducksgiven/ReGPU), that is about twice as fast. To try it, set
-`bully_renderer = regpu` in `BullyRecomp.ini` (in the `[Graphics]` part), or pick **Renderer: ReGPU**
-on the game's page in RecompLauncher. Put `standard` back to return. If ReGPU ever fails to start,
-the next start uses the standard renderer by itself.
+one, [ReGPU](https://github.com/zer0ducksgiven/ReGPU), that is about twice as fast. The default,
+**Automatic**, uses ReGPU on PCs with only built-in graphics (handhelds, thin laptops) and the standard
+renderer with a graphics card. A graphics card the standard renderer can't draw the 3D world on (no
+rasterizer-ordered views: Radeon RX 400/500 and older) gets ReGPU too. To choose yourself, set
+`bully_renderer = standard` or `regpu` in `BullyRecomp.ini` (in the `[Graphics]` part), or pick
+**Renderer** on the game's page in RecompLauncher. If ReGPU ever fails to start, the next start uses
+the standard renderer by itself.
 
 Measured on a ROG Xbox Ally X (1280x720 window, 3 minutes of the same automatic play):
 

@@ -34,9 +34,10 @@ constexpr const char* kDefaultIni = R"(; BullyRecomp settings
 ; Any other setting can be added too, e.g. keybind_a = Space (see the SDK's flag list).
 
 [Graphics]
-; Renderer: standard (the default) or regpu (ReGPU: experimental, about twice as fast on
-; low-power PCs). If regpu fails to start, the next launch goes back to standard by itself.
-bully_renderer = standard
+; Renderer: auto (the default: regpu on PCs with only built-in graphics, such as handhelds, standard
+; with a graphics card), standard, or regpu (ReGPU: about twice as fast, experimental). If regpu fails
+; to start, the next launch goes back to standard by itself.
+bully_renderer = auto
 ; Game motion blur: false removes accumulated trails; true restores the original effect.
 bully_motion_blur = true
 ; Internal render resolution: 1 (1280x720), 2 (2560x1440), 3 (3840x2160), 4, or max.
