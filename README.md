@@ -77,6 +77,8 @@ Measured on a ROG Xbox Ally X (1280x720 window, 3 minutes of the same automatic 
 | Seconds under 55 fps | 174 of 174 | 4 of 173 |
 | Slowest 1% of frames | 94 ms | 22 ms |
 
+ReGPU builds each of the game's graphics shaders the first time it's needed, so on its first run things can be missing or blurry for a while, longer on slower processors. It keeps them, so later runs are smooth. With a graphics card, keep **Automatic**: it picks the standard renderer, which doesn't do this.
+
 It's new: if something looks wrong with ReGPU that's right with the standard renderer, please
 [open an issue](https://github.com/meandmydawgcoco-collab/bully-pc/issues/new) with a screenshot.
 
