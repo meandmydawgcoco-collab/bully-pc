@@ -80,6 +80,11 @@ jobs:
           cp RELEASE-README.txt $out/README.txt
           cp LICENSE $out/LICENSE.txt
           cp LICENSE-BullyRecomp.txt $out/
+          # SDL's controller mappings, pinned (zlib): pads SDL doesn't know by itself (8BitDo...) get a mapping
+          gcdb=3fcd764d7663159540146fc2840e044938581c1e
+          curl -sfL "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/$gcdb/gamecontrollerdb.txt" -o $out/gamecontrollerdb.txt
+          curl -sfL "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/$gcdb/LICENSE" -o $out/LICENSE-SDL_GameControllerDB.txt
+          test -s $out/gamecontrollerdb.txt
           sdk_commit=$(sed -n 's/^sdk_commit=//p' pins.txt)
           curl -sfL "https://raw.githubusercontent.com/rexglue/rexglue-sdk/$sdk_commit/LICENSE" -o $out/LICENSE-ReXGlue-SDK.txt
           curl -sfL "https://raw.githubusercontent.com/antangelo/xdvdfs/master/LICENSE" -o $out/LICENSE-xdvdfs.txt

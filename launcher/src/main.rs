@@ -121,8 +121,12 @@ fn is_current(places: &Places) -> bool {
     std::fs::read_to_string(places.stamp()).is_ok_and(|text| text.trim() == stamp_text())
 }
 
+/// the game code's version: a release that changes only the launcher or the files beside it keeps it, so players
+/// don't rebuild the game (15 to 60 minutes) for it. Raise it when the game's source, the SDK or the build changes.
+const GAME_BUILD: &str = "0.1.6";
+
 fn stamp_text() -> String {
-    format!("bully-pc {}", env!("CARGO_PKG_VERSION"))
+    format!("bully-pc {GAME_BUILD}")
 }
 
 fn pick_iso() -> Result<PathBuf, String> {
@@ -182,7 +186,26 @@ fn prepare(places: &Places, iso: &Path) -> Result<(), String> {
         }
     }
     tools.environment(&mut configure);
-    run_quiet(&mut configure, "the build setup")?;
+    // an antivirus scanning the compiler's tiny test program can hold it for a moment: CMake then can't read it
+    // ("Permission denied" on CompilerIdCXX/a.exe, issue #4), so the setup tries again a few times
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match run_quiet(&mut configure, "the build setup") {
+            Ok(()) => break,
+            Err(_) if tries < 4 => {
+                println!("  the build setup stopped, trying again in {} seconds ({tries} of 3)", tries * 5);
+                std::thread::sleep(std::time::Duration::from_secs(tries as u64 * 5));
+                let _ = std::fs::remove_dir_all(places.build().join("CMakeFiles"));
+                let _ = std::fs::remove_file(places.build().join("CMakeCache.txt"));
+            }
+            Err(e) => {
+                println!("  If the lines above say \"Permission denied\", your antivirus (or Windows' Controlled folder access)");
+                println!("  is blocking the compiler's test program. Add the bully-pc folder to its exclusions and run the setup again.");
+                return Err(e);
+            }
+        }
+    }
 
     let jobs = build_jobs();
     progress(0.18, &format!("Building the game ({jobs} at a time, this is the long part)"));
@@ -551,6 +574,12 @@ fn play(places: &Places) -> Result<(), String> {
     no_unlimited_frame_rate(&ini);
     add_renderer_choice(&ini);
     copy_renderer_files(places);
+    // SDL's controller mappings (8BitDo and other pads SDL doesn't know by itself): the game reads them from its
+    // working folder
+    let db = places.install.join("gamecontrollerdb.txt");
+    if db.exists() {
+        let _ = std::fs::copy(&db, places.data.join("gamecontrollerdb.txt"));
+    }
     let renderer = automatic_renderer(&ini);
     let mut command = Command::new(&exe);
     command
