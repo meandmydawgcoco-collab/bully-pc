@@ -16,12 +16,28 @@ use std::process::{Command, Stdio};
 
 /// Bully: Scholarship Edition, NTSC-U disc, the copy BullyRecomp is made for
 const TITLE_ID: u32 = 0x5454_081A;
-/// the tools fetched when the PC has none: official releases, pinned
-const CMAKE_URL: &str = "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip";
-const NINJA_URL: &str = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip";
-const LLVM_URL: &str =
-    "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz";
-const XWIN_URL: &str = "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz";
+/// a tool fetched when the PC has none: an official release, pinned, and its SHA-256 as published there. A download that
+/// isn't that file is deleted, never unpacked or run
+struct Download {
+    url: &'static str,
+    sha256: &'static str,
+}
+const CMAKE: Download = Download {
+    url: "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
+    sha256: "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
+};
+const NINJA: Download = Download {
+    url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+    sha256: "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+};
+const LLVM: Download = Download {
+    url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz",
+    sha256: "16af05919cf36958dfb4ddaa4fc4d9d4ff577f5daeb76bc112ea49cd8ced82b2",
+};
+const XWIN: Download = Download {
+    url: "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz",
+    sha256: "96e83665ef5c1406aabd0be603a8d08e67e604f36fda630b6807ee948a614e26",
+};
 
 /// when RecompLauncher runs this, a line it reads as the progress bar
 fn progress(at: f32, text: &str) {
@@ -186,6 +202,8 @@ fn prepare(places: &Places, iso: &Path) -> Result<(), String> {
         }
     }
     tools.environment(&mut configure);
+    println!("  If your antivirus reports a file named a.exe in recompdata: that is the compiler's own test program, made on");
+    println!("  this PC a moment ago from CMakeCXXCompilerId.cpp beside it. Fresh programs like it can set off a false alarm.");
     // an antivirus scanning the compiler's tiny test program can hold it for a moment: CMake then can't read it
     // ("Permission denied" on CompilerIdCXX/a.exe, issue #4), so the setup tries again a few times
     let mut tries = 0;
@@ -319,18 +337,18 @@ impl Tools {
         let fresh = std::env::var_os("BULLY_PC_FRESH_TOOLS").is_some();
         let cmake = match on_path("cmake.exe").or_else(|| existing(r"C:\Program Files\CMake\bin\cmake.exe")).filter(|_| !fresh) {
             Some(cmake) => cmake,
-            None => fetch(&tools, "cmake", CMAKE_URL, "cmake.exe")?,
+            None => fetch(&tools, "cmake", &CMAKE, "cmake.exe")?,
         };
         let ninja = match on_path("ninja.exe").filter(|_| !fresh) {
             Some(ninja) => ninja,
-            None => fetch(&tools, "ninja", NINJA_URL, "ninja.exe")?,
+            None => fetch(&tools, "ninja", &NINJA, "ninja.exe")?,
         };
         let clang = existing(r"C:\Program Files\LLVM\bin\clang++.exe").filter(|c| !fresh && clang_major(c).is_some_and(|v| v >= 18));
         let llvm = match clang {
             Some(clang) => clang.parent().unwrap().to_path_buf(),
             None => {
                 progress(0.05, "Downloading the free LLVM compiler (about 900 MB, once)");
-                fetch(&tools, "llvm", LLVM_URL, "clang++.exe")?.parent().unwrap().to_path_buf()
+                fetch(&tools, "llvm", &LLVM, "clang++.exe")?.parent().unwrap().to_path_buf()
             }
         };
         let sysroot = if !fresh && visual_studio_libraries() {
@@ -339,7 +357,7 @@ impl Tools {
             let root = tools.join("winsdk");
             if !root.join("crt").is_dir() {
                 progress(0.07, "Downloading Microsoft's Windows SDK and C++ libraries (about 700 MB, once)");
-                let xwin = fetch(&tools, "xwin", XWIN_URL, "xwin.exe")?;
+                let xwin = fetch(&tools, "xwin", &XWIN, "xwin.exe")?;
                 run_quiet(
                     Command::new(xwin)
                         .args(["--accept-license", "--cache-dir"])
@@ -413,8 +431,28 @@ fn visual_studio_libraries() -> bool {
         && Path::new(r"C:\Program Files (x86)\Windows Kits\10\Include").is_dir()
 }
 
-/// downloads an archive into tools/<name> (once) and finds the program in it
-fn fetch(tools: &Path, name: &str, url: &str, program: &str) -> Result<PathBuf, String> {
+/// the file is the published one, else it's deleted
+fn check(file: &Path, sha256: &str) -> Result<(), String> {
+    use sha2::Digest;
+    let mut hash = sha2::Sha256::new();
+    let mut open = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::io::copy(&mut open, &mut hash).map_err(|e| format!("{}: {e}", file.display()))?;
+    drop(open);
+    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if got == sha256 {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(file);
+    Err(format!(
+        "the download {} is not the official file (its SHA-256 is {got}, it should be {sha256}), so it was deleted. \
+         It may have been cut off or changed on the way: check your connection and run the setup again",
+        file.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+/// downloads an archive into tools/<name> (once), checks it and finds the program in it
+fn fetch(tools: &Path, name: &str, download: &Download, program: &str) -> Result<PathBuf, String> {
+    let url = download.url;
     let dir = tools.join(name);
     if let Some(found) = find_file(&dir, program) {
         return Ok(found);
@@ -425,6 +463,7 @@ fn fetch(tools: &Path, name: &str, url: &str, program: &str) -> Result<PathBuf, 
     println!("Downloading {url}");
     // curl and tar come with Windows 10 and 11
     run_quiet(Command::new("curl.exe").args(["-L", "--fail", "--retry", "3", "-o"]).arg(&file).arg(url), "the download")?;
+    check(&file, download.sha256)?;
     if url.ends_with(".tar.xz") {
         // the tar.exe in many Windows 10 and 11 versions can't read .xz ("Unrecognized archive format",
         // issue #2), so the launcher unpacks those itself
@@ -822,6 +861,31 @@ mod tests {
         xex[0x10C..0x110].copy_from_slice(&TITLE_ID.to_be_bytes());
         assert_eq!(title_id(&xex), Some(TITLE_ID));
         assert_eq!(title_id(b"nope"), None);
+    }
+
+    #[test]
+    fn a_download_that_is_not_the_published_file_is_deleted() {
+        let file = std::env::temp_dir().join("bully-pc-check-test.bin");
+        std::fs::write(&file, b"abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(check(&file, abc).is_ok() && file.is_file());
+        std::fs::write(&file, b"abd").unwrap();
+        assert!(check(&file, abc).unwrap_err().contains("not the official file"));
+        assert!(!file.exists());
+    }
+
+    /// the real downloads against their pins, by hand (needs the network): cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn the_small_tools_match_their_pins() {
+        let tools = std::env::temp_dir().join("bully-pc-fetch-test");
+        let _ = std::fs::remove_dir_all(&tools);
+        std::fs::create_dir_all(&tools).unwrap();
+        for (name, download, program) in [("cmake", &CMAKE, "cmake.exe"), ("ninja", &NINJA, "ninja.exe"), ("xwin", &XWIN, "xwin.exe")] {
+            fetch(&tools, name, download, program).unwrap();
+        }
+        assert!(fetch(&tools, "bad", &Download { url: NINJA.url, sha256: XWIN.sha256 }, "ninja.exe").is_err());
+        let _ = std::fs::remove_dir_all(&tools);
     }
 
     #[test]
