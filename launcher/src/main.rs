@@ -635,6 +635,11 @@ fn play(places: &Places) -> Result<(), String> {
             command.arg(format!("--bully_renderer={renderer}"));
         }
     }
+    if let Some(card) = graphics_card_to_use(&ini) {
+        if !extra.iter().any(|a| a.starts_with("--d3d12_adapter")) {
+            command.arg(format!("--d3d12_adapter={card}"));
+        }
+    }
     command.args(extra);
     println!("Starting Bully...");
     let status = command.status().map_err(|e| format!("the game couldn't start: {e}"))?;
@@ -713,8 +718,8 @@ fn with_renderer_choice(text: &str) -> Option<String> {
 }
 
 const CHOICE: [&str; 4] = [
-    "; Renderer: auto (the default: regpu on PCs with only built-in graphics, such as handhelds, standard",
-    "; with a graphics card), standard, or regpu (ReGPU: about twice as fast, experimental). If regpu fails",
+    "; Renderer: auto (the default: regpu with built-in graphics, such as handhelds, or a card with 4 GB or less,",
+    "; standard with a bigger one), standard, or regpu (ReGPU: about twice as fast, experimental). If regpu fails",
     "; to start, the next launch goes back to standard by itself.",
     "bully_renderer = auto",
 ];
@@ -736,7 +741,8 @@ fn with_old_default_moved(text: &str) -> Option<String> {
 
 /// `bully_renderer = auto` (or none at all) picks for this PC: ReGPU when every graphics adapter is built into
 /// the processor (handhelds, thin laptops), where the standard renderer manages about 30 fps; the standard one
-/// with a graphics card. None when the INI names a renderer itself.
+/// with a graphics card, unless it is a small one: an RX 6550M ran at 13 to 20 fps with it and 38 to 48 with ReGPU.
+/// None when the INI names a renderer itself.
 fn automatic_renderer(ini: &Path) -> Option<&'static str> {
     let text = std::fs::read_to_string(ini).unwrap_or_default();
     let chosen = text.lines().find_map(|line| {
@@ -748,10 +754,105 @@ fn automatic_renderer(ini: &Path) -> Option<&'static str> {
         return None;
     }
     let names = graphics_adapters();
-    let pick = if names.is_empty() || names.iter().any(|name| is_graphics_card(name)) { "standard" } else { "regpu" };
+    let small = dxgi::adapters().iter().find(|a| is_graphics_card(&a.name)).is_some_and(|a| a.memory <= SMALL_CARD);
+    let pick = if names.is_empty() || (names.iter().any(|name| is_graphics_card(name)) && !small) { "standard" } else { "regpu" };
     println!("Renderer: automatic, {pick} for {}", if names.is_empty() { "this PC".to_string() } else { names.join(" + ") });
     Some(pick)
 }
+
+/// The number of the graphics card for the game's `d3d12_adapter`, when Windows lists built-in graphics before it, as
+/// on most laptops with both: the game takes the first one, and Bully ran at 20 fps on it with the card idle beside
+/// it. None when the first is right already, there is no card, or the INI chooses one itself.
+fn graphics_card_to_use(ini: &Path) -> Option<usize> {
+    let text = std::fs::read_to_string(ini).unwrap_or_default();
+    let chosen = text.lines().any(|line| {
+        let line = line.split([';', '#']).next().unwrap_or("");
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim().eq_ignore_ascii_case("d3d12_adapter") && value.trim().parse::<i32>().is_ok_and(|n| n >= 0)
+        })
+    });
+    if chosen {
+        return None;
+    }
+    let names: Vec<String> = dxgi::adapters().into_iter().map(|a| a.name).collect();
+    let card = card_after_built_in(&names)?;
+    println!("Graphics card: {}", names[card]);
+    Some(card)
+}
+
+fn card_after_built_in(names: &[String]) -> Option<usize> {
+    names.iter().position(|name| is_graphics_card(name)).filter(|at| *at > 0)
+}
+
+/// Windows' graphics adapters in the order the game counts them (IDXGIFactory1::EnumAdapters1)
+mod dxgi {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Guid(u32, u16, u16, [u8; 8]);
+    const FACTORY1: Guid = Guid(0x770a_ae78, 0xf26f, 0x4dba, [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87]);
+
+    #[derive(Debug, Default)]
+    pub struct Adapter {
+        pub name: String,
+        pub memory: usize,
+    }
+
+    /// DXGI_ADAPTER_DESC1
+    #[repr(C)]
+    struct Description {
+        name: [u16; 128],
+        ids: [u32; 4],
+        memory: [usize; 3],
+        luid: [u32; 2],
+        flags: u32,
+    }
+
+    #[link(name = "dxgi")]
+    extern "system" {
+        fn CreateDXGIFactory1(id: *const Guid, factory: *mut *mut c_void) -> i32;
+    }
+
+    /// the function at `slot` of a COM object's table
+    unsafe fn method(object: *mut c_void, slot: usize) -> *const c_void {
+        *(*(object as *const *const *const c_void)).add(slot)
+    }
+
+    unsafe fn release(object: *mut c_void) {
+        let release: extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(method(object, 2));
+        release(object);
+    }
+
+    pub fn adapters() -> Vec<Adapter> {
+        let mut names = Vec::new();
+        // SAFETY: the slots and the layout above are DXGI 1.1's, which every Windows 10 and 11 has
+        unsafe {
+            let mut factory = std::ptr::null_mut();
+            if CreateDXGIFactory1(&FACTORY1, &mut factory) < 0 || factory.is_null() {
+                return names;
+            }
+            let next: extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 = std::mem::transmute(method(factory, 12));
+            for at in 0..16 {
+                let mut adapter = std::ptr::null_mut();
+                if next(factory, at, &mut adapter) < 0 || adapter.is_null() {
+                    break;
+                }
+                let describe: extern "system" fn(*mut c_void, *mut Description) -> i32 = std::mem::transmute(method(adapter, 10));
+                let mut about: Description = std::mem::zeroed();
+                let known = describe(adapter, &mut about) >= 0;
+                release(adapter);
+                let end = about.name.iter().position(|c| *c == 0).unwrap_or(about.name.len());
+                // one that can't be described still counts, or the numbers after it would be off
+                names.push(if known { Adapter { name: String::from_utf16_lossy(&about.name[..end]), memory: about.memory[0] } } else { Adapter::default() });
+            }
+            release(factory);
+        }
+        names
+    }
+}
+
+/// graphics cards with this much memory or less count as small: 4 GB, with some room for how it's reported
+const SMALL_CARD: usize = 4400 << 20;
 
 fn graphics_adapters() -> Vec<String> {
     let Ok(out) = Command::new("powershell.exe")
@@ -839,6 +940,16 @@ mod tests {
         for built_in in ["AMD Radeon(TM) Graphics", "AMD Radeon 890M Graphics", "AMD Radeon 780M Graphics", "Intel(R) UHD Graphics", "Intel(R) Iris(R) Xe Graphics", "Intel(R) Arc(TM) Graphics", "AMD Custom GPU 0405", "AMD Radeon(TM) 8060S Graphics"] {
             assert!(!is_graphics_card(built_in), "{built_in}");
         }
+    }
+
+    #[test]
+    fn the_card_behind_built_in_graphics_is_used() {
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(card_after_built_in(&names(&["AMD Radeon(TM) Graphics", "AMD Radeon RX 6550M", "Microsoft Basic Render Driver"])), Some(1));
+        assert_eq!(card_after_built_in(&names(&["NVIDIA GeForce RTX 4080", "Intel(R) UHD Graphics 770"])), None);
+        assert_eq!(card_after_built_in(&names(&["AMD Radeon(TM) Graphics", "Microsoft Basic Render Driver"])), None);
+        assert_eq!(card_after_built_in(&[]), None);
+        println!("this PC: {:?}", dxgi::adapters());
     }
 
     #[test]

@@ -62,8 +62,8 @@ the game's page.
 
 On low-power PCs such as handhelds, the standard renderer can't keep Bully at 60 fps. There's a second
 one, [ReGPU](https://github.com/zer0ducksgiven/ReGPU), that is about twice as fast. The default,
-**Automatic**, uses ReGPU on PCs with only built-in graphics (handhelds, thin laptops) and the standard
-renderer with a graphics card. A graphics card the standard renderer can't draw the 3D world on (no
+**Automatic**, uses ReGPU on PCs with only built-in graphics (handhelds, thin laptops) or a graphics card with 4 GB of
+memory or less, and the standard renderer with a bigger card. On a laptop with both, the game runs on the graphics card. A graphics card the standard renderer can't draw the 3D world on (no
 rasterizer-ordered views: Radeon RX 400/500 and older) gets ReGPU too. To choose yourself, set
 `bully_renderer = standard` or `regpu` in `BullyRecomp.ini` (in the `[Graphics]` part), or pick
 **Renderer** on the game's page in RecompLauncher. If ReGPU ever fails to start, the next start uses
@@ -77,7 +77,7 @@ Measured on a ROG Xbox Ally X (1280x720 window, 3 minutes of the same automatic 
 | Seconds under 55 fps | 174 of 174 | 4 of 173 |
 | Slowest 1% of frames | 94 ms | 22 ms |
 
-ReGPU builds each of the game's graphics shaders the first time it's needed, so on its first run things can be missing or blurry for a while, longer on slower processors. It keeps them, so later runs are smooth. With a graphics card, keep **Automatic**: it picks the standard renderer, which doesn't do this.
+ReGPU builds each of the game's graphics shaders the first time it's needed, so on its first run things can be missing or blurry for a while, longer on slower processors. It keeps them, so later runs are smooth. With a bigger graphics card, keep **Automatic**: it picks the standard renderer, which doesn't do this.
 
 It's new: if something looks wrong with ReGPU that's right with the standard renderer, please
 [open an issue](https://github.com/meandmydawgcoco-collab/bully-pc/issues/new) with a screenshot.
