@@ -167,7 +167,8 @@ fn quick_update_possible(places: &Places) -> bool {
 fn quick_update(places: &Places) -> Result<(), String> {
     progress(0.05, "Updating the game (a minute or two, not a whole build)");
     let tools = Tools::find_or_fetch(places)?;
-    let changed = copy_changed(&places.install.join("source"), &places.data.join("src"))?;
+    // src only: the code converter notes its own version in the manifest beside it, and would start all over
+    let changed = copy_changed(&places.install.join("source").join("src"), &places.data.join("src").join("src"))?;
     println!("  {changed} changed file(s)");
     progress(0.20, "Building what changed");
     let mut build = Command::new(&tools.cmake);
