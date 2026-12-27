@@ -139,7 +139,10 @@ fn is_current(places: &Places) -> bool {
 
 /// the game code's version: a release that changes only the launcher or the files beside it keeps it, so players
 /// don't rebuild the game (15 to 60 minutes) for it. Raise it when the game's source, the SDK or the build changes.
-const GAME_BUILD: &str = "0.1.6";
+const GAME_BUILD: &str = "0.1.10";
+/// builds that differ from GAME_BUILD only in a few of the source files: those files are replaced and the build
+/// carries on from what is there, which takes a minute or two instead of a whole build
+const QUICK_FROM: &[&str] = &["0.1.6"];
 
 fn stamp_text() -> String {
     format!("bully-pc {GAME_BUILD}")
@@ -154,10 +157,59 @@ fn pick_iso() -> Result<PathBuf, String> {
         .ok_or_else(|| "no disc image picked".to_string())
 }
 
+fn quick_update_possible(places: &Places) -> bool {
+    let old = std::fs::read_to_string(places.stamp()).unwrap_or_default();
+    QUICK_FROM.iter().any(|v| old.trim() == format!("bully-pc {v}"))
+        && places.build().join("build.ninja").is_file()
+        && places.data.join("src").join("generated").join("default").join("BullyRecomp_init.cpp").is_file()
+}
+
+fn quick_update(places: &Places) -> Result<(), String> {
+    progress(0.05, "Updating the game (a minute or two, not a whole build)");
+    let tools = Tools::find_or_fetch(places)?;
+    let changed = copy_changed(&places.install.join("source"), &places.data.join("src"))?;
+    println!("  {changed} changed file(s)");
+    progress(0.20, "Building what changed");
+    let mut build = Command::new(&tools.cmake);
+    build.arg("--build").arg(places.build()).arg("--parallel").arg(build_jobs().to_string());
+    tools.environment(&mut build);
+    run_with_steps(&mut build, 0.20, 0.97)?;
+    std::fs::write(places.stamp(), stamp_text()).map_err(|e| e.to_string())?;
+    progress(1.0, "Ready to play");
+    Ok(())
+}
+
+/// copies the files whose content differs. Written, not copied: a copy keeps the zip's old date, and the build
+/// would think nothing had changed
+fn copy_changed(from: &Path, to: &Path) -> Result<usize, String> {
+    let mut changed = 0;
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            changed += copy_changed(&entry.path(), &target)?;
+        } else {
+            let new = std::fs::read(entry.path()).map_err(|e| e.to_string())?;
+            if std::fs::read(&target).ok().as_deref() != Some(&new[..]) {
+                std::fs::write(&target, &new).map_err(|e| format!("{}: {e}", target.display()))?;
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
 fn prepare(places: &Places, iso: &Path) -> Result<(), String> {
     if places.exe().exists() && is_current(places) {
         progress(1.0, "Already built");
         return Ok(());
+    }
+    if places.exe().exists() && quick_update_possible(places) {
+        match quick_update(places) {
+            Ok(()) => return Ok(()),
+            Err(e) => println!("  the quick update didn't work ({e}), building the game again instead"),
+        }
     }
     // a run that was cut short leaves no stamp, so it's simply done again
     let _ = std::fs::remove_file(places.stamp());

@@ -24,6 +24,7 @@
 #include "audio_compat.h"
 #include "bully_profiler.h"
 #include "settings_ini.h"
+#include "crash_notes.h"
 
 namespace bully {
 void StartDebugTools(uint8_t* membase);
@@ -187,6 +188,9 @@ class BullyrecompApp : public rex::ReXApp {
 
   void OnPostLaunchModule(rex::system::XThread*) override {
     bully::StartDebugTools(runtime()->virtual_membase());
+#ifdef _WIN32
+    bully::StartCrashNotes();
+#endif
     StartPerf();
     const auto directory = REXCVAR_GET(bully_capture_dir);
     auto* graphics = runtime()->graphics_system();
