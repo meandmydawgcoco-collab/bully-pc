@@ -25,6 +25,7 @@
 #include "bully_profiler.h"
 #include "settings_ini.h"
 #include "crash_notes.h"
+#include "script_errors.h"
 
 namespace bully {
 void StartDebugTools(uint8_t* membase);
