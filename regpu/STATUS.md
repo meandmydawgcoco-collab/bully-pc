@@ -50,6 +50,14 @@ top-right one at the wrong size and the bottom-right one black. Three changes, i
 
 None of these change anything for a game whose tiles all start at column 0.
 
+## Shadows: `regpu-0024-32-bit-float-colour.patch` (v0.1.12)
+
+Bully draws its 1024x1024 sun-shadow map as a colour image, k_32_FLOAT (colour format 14), and resolves it as
+k_32_FLOAT (36). ReGPU kept every colour surface as RGBA16F, so distances came in steps of up to 1/2048 and far
+walls shadowed themselves in broad stripes (the school's tower, seen from the gate). Such surfaces, their pipelines
+and their resolves are R32_FLOAT now. Off switch: `REGPU_NO_FLOAT32_COLOR=1`. Same picture as the standard renderer
+at 720p and 1440p, same speed (42.7 fps before, 42.9 after, RX 6550M at 720p).
+
 ## Not tested yet
 
 Cutscenes, interiors, night and rain with ReGPU (the automatic play wanders the school grounds by day).

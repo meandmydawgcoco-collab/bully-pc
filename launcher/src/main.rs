@@ -139,10 +139,10 @@ fn is_current(places: &Places) -> bool {
 
 /// the game code's version: a release that changes only the launcher or the files beside it keeps it, so players
 /// don't rebuild the game (15 to 60 minutes) for it. Raise it when the game's source, the SDK or the build changes.
-const GAME_BUILD: &str = "0.1.11";
+const GAME_BUILD: &str = "0.1.12";
 /// builds that differ from GAME_BUILD only in a few of the source files: those files are replaced and the build
 /// carries on from what is there, which takes a minute or two instead of a whole build
-const QUICK_FROM: &[&str] = &["0.1.6", "0.1.10"];
+const QUICK_FROM: &[&str] = &["0.1.6", "0.1.10", "0.1.11"];
 
 fn stamp_text() -> String {
     format!("bully-pc {GAME_BUILD}")
@@ -771,8 +771,8 @@ fn with_renderer_choice(text: &str) -> Option<String> {
 }
 
 const CHOICE: [&str; 4] = [
-    "; Renderer: auto (the default: regpu with built-in graphics, such as handhelds, or a card with 4 GB or less,",
-    "; standard with a bigger one), standard, or regpu (ReGPU: about twice as fast, experimental). If regpu fails",
+    "; Renderer: auto (the default: regpu with built-in graphics, such as handhelds, a card with 4 GB or less, or",
+    "; a resolution_scale above 1; standard otherwise), standard, or regpu (ReGPU: about twice as fast, experimental). If regpu fails",
     "; to start, the next launch goes back to standard by itself.",
     "bully_renderer = auto",
 ];
@@ -795,22 +795,33 @@ fn with_old_default_moved(text: &str) -> Option<String> {
 /// `bully_renderer = auto` (or none at all) picks for this PC: ReGPU when every graphics adapter is built into
 /// the processor (handhelds, thin laptops), where the standard renderer manages about 30 fps; the standard one
 /// with a graphics card, unless it is a small one: an RX 6550M ran at 13 to 20 fps with it and 38 to 48 with ReGPU.
+/// Above 720p it is ReGPU on every card: the standard renderer's speed falls with the pixels (single digits at
+/// 1440p on an RTX 5080, steady at 720p).
 /// None when the INI names a renderer itself.
 fn automatic_renderer(ini: &Path) -> Option<&'static str> {
     let text = std::fs::read_to_string(ini).unwrap_or_default();
-    let chosen = text.lines().find_map(|line| {
-        let line = line.split([';', '#']).next().unwrap_or("");
-        let (key, value) = line.split_once('=')?;
-        key.trim().eq_ignore_ascii_case("bully_renderer").then(|| value.trim().trim_matches('"').to_ascii_lowercase())
-    });
+    let chosen = ini_value(&text, "bully_renderer");
     if chosen.as_deref().is_some_and(|c| c != "auto" && !c.is_empty()) {
         return None;
     }
     let names = graphics_adapters();
     let small = dxgi::adapters().iter().find(|a| is_graphics_card(&a.name)).is_some_and(|a| a.memory <= SMALL_CARD);
-    let pick = if names.is_empty() || (names.iter().any(|name| is_graphics_card(name)) && !small) { "standard" } else { "regpu" };
+    let pick = if names.is_empty() || (names.iter().any(|name| is_graphics_card(name)) && !small) && !above_720p(&text) { "standard" } else { "regpu" };
     println!("Renderer: automatic, {pick} for {}", if names.is_empty() { "this PC".to_string() } else { names.join(" + ") });
     Some(pick)
+}
+
+/// The value of a setting in the INI, in lower case; the last one counts, as in the game
+fn ini_value(text: &str, name: &str) -> Option<String> {
+    text.lines().filter_map(|line| {
+        let line = line.split([';', '#']).next().unwrap_or("");
+        let (key, value) = line.split_once('=')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim().trim_matches('"').to_ascii_lowercase())
+    }).last()
+}
+
+fn above_720p(ini: &str) -> bool {
+    ini_value(ini, "resolution_scale").is_some_and(|v| v == "max" || v.parse::<f32>().is_ok_and(|n| n > 1.0))
 }
 
 /// The number of the graphics card for the game's `d3d12_adapter`, when Windows lists built-in graphics before it, as
@@ -983,6 +994,15 @@ mod tests {
         assert_eq!(with_renderer_choice(&moved), None);
         // a standard chosen without the old comment above it stays
         assert_eq!(with_old_default_moved("[Graphics]\nbully_renderer = standard\n"), None);
+    }
+
+    #[test]
+    fn above_720p_is_read_from_the_ini() {
+        assert!(above_720p("[Graphics]\nresolution_scale = 2 ; mine\n"));
+        assert!(above_720p("resolution_scale = \"max\"\n"));
+        assert!(above_720p("resolution_scale = 1\nresolution_scale = 3\n"));
+        assert!(!above_720p("resolution_scale = 1\n; resolution_scale = 2\n"));
+        assert!(!above_720p(""));
     }
 
     #[test]

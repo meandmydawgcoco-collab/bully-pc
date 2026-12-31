@@ -54,7 +54,7 @@
       "id": "renderer",
       "label": "Renderer",
       "group": "Graphics",
-      "help": "Automatic uses ReGPU (about twice as fast) on PCs with only built-in graphics, such as handhelds, or a graphics card with 4 GB or less, and Standard with a bigger card: keep Automatic unless you have a reason not to. ReGPU builds each graphics shader the first time it is needed, so on its first run things can be missing or blurry for a while (longer on slower processors); it keeps them, so later runs are smooth. If it fails to start, the next start uses Standard by itself.",
+      "help": "Automatic uses ReGPU (about twice as fast) on PCs with only built-in graphics, such as handhelds, or a graphics card with 4 GB or less, and on every PC when the resolution is above 720p, where Standard gets very slow. Otherwise it uses Standard. Keep Automatic unless you have a reason not to. ReGPU builds each graphics shader the first time it is needed, so on its first run things can be missing or blurry for a while (longer on slower processors); it keeps them, so later runs are smooth. If it fails to start, the next start uses Standard by itself.",
       "choices": [
         {
           "label": "Automatic",
