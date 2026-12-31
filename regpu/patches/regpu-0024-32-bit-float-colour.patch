@@ -1,0 +1,143 @@
+diff --git a/src/gpu/renderer.cpp b/src/gpu/renderer.cpp
+index 44d8aa7..16b8aa3 100644
+--- a/src/gpu/renderer.cpp
++++ b/src/gpu/renderer.cpp
+@@ -326,6 +326,16 @@ constexpr UINT kBindless = 1u << 16;      // permanent texture descriptors (0 nu
+ constexpr UINT kBindlessBase = kDescriptorsPerFrame * 3;
+ // The EDRAM colour target: half floats hold the title's HDR (7e3) range.
+ constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
++// A k_32_FLOAT colour surface (format 14) keeps its 32 bits. Bully writes its sun-shadow distances to one:
++// as half floats they came in steps of up to 1/2048, and far walls shadowed themselves in broad stripes.
++// Such a surface is one of its own (kFloat32Surface in its key), and so is each pipeline that draws to it
++// (kFloat32Pipeline in the key's flags). REGPU_NO_FLOAT32_COLOR=1: half floats, as before (A/B).
++constexpr uint32_t kFloat32Surface = 1u << 31, kFloat32Pipeline = 0x10000;
++bool Float32Color()
++{
++    static const bool off = getenv("REGPU_NO_FLOAT32_COLOR") != nullptr;
++    return !off && ((gpureg::Get(0x2001 /* RB_COLOR_INFO */) >> 16) & 0xF) == 14;
++}
+ constexpr UINT kMaxSurfaces = 64; // EDRAM bases with host surfaces
+ // Samples per pixel of the scene surfaces (anti-aliasing, Settings::msaa). The blits that
+ // read them use multisampled shaders when this is above 1.
+@@ -599,6 +609,7 @@ struct Renderer
+     ComPtr<ID3D12RootSignature> motionRootSignature; // root signature + b2 (motion-vector pipelines)
+     ComPtr<ID3D12PipelineState> depthBlit;                // depth buffer -> R32_FLOAT
+     ComPtr<ID3D12PipelineState> depthPackBlit;            // depth and stencil -> the guest's D24S8 words as RGBA8
++    ComPtr<ID3D12PipelineState> colorBlit32, colorBlitMs32; // k_32_FLOAT colour -> R32_FLOAT
+     ComPtr<ID3D12PipelineState> colorBlit8, colorBlit16;  // colour -> 8888 / RGBA16F, scaled
+     ComPtr<ID3D12PipelineState> depthBlitMs, colorBlitMs8, colorBlitMs16; // the same from multisampled surfaces
+     // EDRAM surfaces: one host colour and one host depth target per EDRAM base
+@@ -1700,6 +1711,8 @@ float4 psColor(float4 pos : SV_Position) : SV_Target
+     Check(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g_r.colorBlit8)), "CreateGraphicsPipelineState(colour blit 8)");
+     pd.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+     Check(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g_r.colorBlit16)), "CreateGraphicsPipelineState(colour blit 16)");
++    pd.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
++    Check(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g_r.colorBlit32)), "CreateGraphicsPipelineState(colour blit 32)");
+     if (g_msaa > 1)
+     {
+         // The same passes reading a multisampled surface: depth takes sample 0, colour averages all samples.
+@@ -1758,6 +1771,8 @@ float4 psColor(float4 pos : SV_Position) : SV_Target
+         Check(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g_r.colorBlitMs8)), "CreateGraphicsPipelineState(colour blit ms 8)");
+         pd.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+         Check(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g_r.colorBlitMs16)), "CreateGraphicsPipelineState(colour blit ms 16)");
++        pd.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
++        Check(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&g_r.colorBlitMs32)), "CreateGraphicsPipelineState(colour blit ms 32)");
+     }
+ }
+ 
+@@ -2185,7 +2200,7 @@ Renderer::Surface& GetSurface(bool depth, uint32_t base)
+     }
+     else
+     {
+-        td.Format = kColorFormat;
++        td.Format = base & kFloat32Surface ? DXGI_FORMAT_R32_FLOAT : kColorFormat;
+         td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+         cv.Format = td.Format;
+         Check(g_r.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv,
+@@ -2231,7 +2246,7 @@ void SelectSurfaces(bool force)
+     static LiveSwitch byBase("REGPU_SURFACE_BY_BASE"), byPitch("REGPU_SURFACE_BY_PITCH");
+     const uint32_t surfaceInfo = gpureg::Get(RB_SURFACE_INFO);
+     const uint32_t rowSamples = (surfaceInfo & 0x3FFF) * (byPitch ? 1u : MsaaAcross((surfaceInfo >> 16) & 3));
+-    const uint32_t colorBase = (gpureg::Get(RB_COLOR_INFO) & 0xFFF) | (byBase ? 0u : rowSamples << 12),
++    const uint32_t colorBase = (gpureg::Get(RB_COLOR_INFO) & 0xFFF) | (byBase ? 0u : rowSamples << 12) | (Float32Color() ? kFloat32Surface : 0u),
+                    depthBase = gpureg::Get(RB_DEPTH_INFO) & 0xFFF;
+     if (!force && colorBase == C().colorBase && depthBase == C().depthBase)
+         return;
+@@ -4533,7 +4548,7 @@ std::shared_ptr<PipelineEntry> EnsurePipeline(const CompiledShader& vs, const Co
+     pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+     pd.IBStripCutValue = key.flags & 0x100 ? D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFF : D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
+     pd.NumRenderTargets = 1;
+-    pd.RTVFormats[0] = kColorFormat;
++    pd.RTVFormats[0] = key.flags & kFloat32Pipeline ? DXGI_FORMAT_R32_FLOAT : kColorFormat;
+     pd.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+     pd.SampleDesc.Count = g_msaa;
+     const bool motion = key.flags & 0x400; // motion-vector variants: a second target for the motion
+@@ -4650,7 +4665,7 @@ PipelineKey MakePipelineKey(uint64_t vsHash, uint64_t psHash, bool depthOnly, bo
+         memcpy(&biasOffset, &v, 4);
+     }
+     PipelineKey key{ vsHash, psHash, blend, depth, stencil | (mask << 24) | (mode << 28),
+-        uint32_t(alphaToMask) | (uint32_t(cullable) << 1) | (uint32_t(noDepthClip) << 2) };
++        uint32_t(alphaToMask) | (uint32_t(cullable) << 1) | (uint32_t(noDepthClip) << 2) | (Float32Color() ? kFloat32Pipeline : 0u) };
+     key.biasScale = biasScale;
+     key.biasOffset = biasOffset;
+     return key;
+@@ -6367,7 +6382,7 @@ void BlitResolve(bool depth, uint32_t base, uint32_t width, uint32_t height, DXG
+ 
+     const UINT slot = f.descriptorBase + f.descriptorsUsed++;
+     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+-    srv.Format = depth ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : kColorFormat;
++    srv.Format = depth ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : C().colorBase & kFloat32Surface ? DXGI_FORMAT_R32_FLOAT : kColorFormat;
+     srv.ViewDimension = g_msaa > 1 ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
+     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+     srv.Texture2D.MipLevels = 1;
+@@ -6396,6 +6411,7 @@ void BlitResolve(bool depth, uint32_t base, uint32_t width, uint32_t height, DXG
+     const bool ms = g_msaa > 1;
+     ID3D12PipelineState* pso = depth ? (ms ? g_r.depthBlitMs.Get() : g_r.depthBlit.Get())
+         : format == DXGI_FORMAT_R8G8B8A8_UNORM ? (ms ? g_r.colorBlitMs8.Get() : g_r.colorBlit8.Get())
++        : format == DXGI_FORMAT_R32_FLOAT ? (ms ? g_r.colorBlitMs32.Get() : g_r.colorBlit32.Get())
+         : (ms ? g_r.colorBlitMs16.Get() : g_r.colorBlit16.Get());
+     C().list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+     C().list->SetGraphicsRootSignature(g_r.blitRootSignature.Get());
+@@ -7402,7 +7418,7 @@ void Resolve()
+         // the HDR range. REGPU_NO_1010102_AS_8888 keeps every one HDR.
+         static LiveSwitch no1010102("REGPU_NO_1010102_AS_8888");
+         const int bias = int32_t(info << 10) >> 26; // bits 16-21, signed
+-        const DXGI_FORMAT format = depth ? DXGI_FORMAT_R32_FLOAT
++        const DXGI_FORMAT format = depth || (destFormat == 36 /* k_32_FLOAT */ && Float32Color()) ? DXGI_FORMAT_R32_FLOAT
+             : destFormat == 6 || (destFormat == 7 && bias == 0 && !no1010102) ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R16G16B16A16_FLOAT;
+         // Bit 24 (copy swap): the destination stores red and blue exchanged; the
+         // fetch swizzle swaps them back when the title samples it.
+@@ -8730,6 +8746,13 @@ void WriteResolvePixels(const uint8_t* pixels, UINT pitch, DXGI_FORMAT hostForma
+                                 memcpy(&h, px + k * 2, 2);
+                                 c[k] += regpu::resolve::HalfToFloat(h);
+                             }
++                            else if (hostFormat == DXGI_FORMAT_R32_FLOAT) // a k_32_FLOAT surface's copy (Float32Color)
++                            {
++                                float f = k == 3 ? 1.0f : 0.0f;
++                                if (k == 0)
++                                    memcpy(&f, px, 4);
++                                c[k] += f;
++                            }
+                             else
+                                 c[k] += float(px[k]) / 255.0f;
+                         }
+@@ -8795,7 +8818,8 @@ void QueueDeferredWriteback(uint32_t base, uint32_t width, uint32_t height, uint
+     const auto it = g_r.resolved.find(base);
+     if (it == g_r.resolved.end() || !it->second.resource ||
+         (depth ? it->second.format != DXGI_FORMAT_R32_FLOAT
+-               : it->second.format != DXGI_FORMAT_R8G8B8A8_UNORM && it->second.format != DXGI_FORMAT_R16G16B16A16_FLOAT))
++               : it->second.format != DXGI_FORMAT_R8G8B8A8_UNORM && it->second.format != DXGI_FORMAT_R16G16B16A16_FLOAT &&
++                    it->second.format != DXGI_FORMAT_R32_FLOAT))
+         return;
+     const uint32_t x0 = std::min(request.x0, width), x1 = std::min(request.x1, width);
+     const uint32_t y0 = std::max<uint32_t>(std::min(request.y0, height), uint32_t(std::max<LONG>(rect.top, 0)));
+@@ -8895,7 +8919,8 @@ void WriteResolveToGuest(uint32_t base, uint32_t width, uint32_t height, uint32_
+ {
+     const auto it = g_r.resolved.find(base);
+     if (it == g_r.resolved.end() || !it->second.resource || !width || !height ||
+-        (it->second.format != DXGI_FORMAT_R8G8B8A8_UNORM && it->second.format != DXGI_FORMAT_R16G16B16A16_FLOAT))
++        (it->second.format != DXGI_FORMAT_R8G8B8A8_UNORM && it->second.format != DXGI_FORMAT_R16G16B16A16_FLOAT &&
++            it->second.format != DXGI_FORMAT_R32_FLOAT))
+         return;
+     ResolvedTexture& r = it->second;
+     // Run what has been recorded (the resolve's copy included) and let the GPU finish it.
