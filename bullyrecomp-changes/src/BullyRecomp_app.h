@@ -26,6 +26,7 @@
 #include "settings_ini.h"
 #include "crash_notes.h"
 #include "script_errors.h"
+#include "speed_notes.h"
 
 namespace bully {
 void StartDebugTools(uint8_t* membase);
@@ -191,6 +192,7 @@ class BullyrecompApp : public rex::ReXApp {
     bully::StartDebugTools(runtime()->virtual_membase());
 #ifdef _WIN32
     bully::StartCrashNotes();
+    bully::StartSpeedNotes(g_bully_swap_count, g_bully_swap_qpc, kBullySwapRing);
 #endif
     StartPerf();
     const auto directory = REXCVAR_GET(bully_capture_dir);
