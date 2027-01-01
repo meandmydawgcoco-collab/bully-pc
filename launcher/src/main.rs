@@ -738,12 +738,35 @@ fn copy_renderer_files(places: &Places) {
 /// Automatic once: Bully runs at about 30 fps on handhelds with the standard renderer, and at 60 with ReGPU.
 fn add_renderer_choice(ini: &Path) {
     let Ok(text) = std::fs::read_to_string(ini) else { return };
-    if let Some(added) = with_renderer_choice(&text).or_else(|| with_old_default_moved(&text)) {
+    let renderer = with_renderer_choice(&text).or_else(|| with_old_default_moved(&text));
+    let language = with_language_choice(renderer.as_deref().unwrap_or(&text));
+    if let Some(added) = language.or(renderer) {
         let tmp = ini.with_extension("ini.tmp");
         if std::fs::write(&tmp, added).is_ok() {
             let _ = std::fs::rename(&tmp, ini);
         }
     }
+}
+
+const LANGUAGE: [&str; 5] = [
+    "[Game]",
+    "; The language of the game's texts and subtitles: 1 = English, 3 = German, 4 = French, 5 = Spanish, 6 = Italian",
+    "; (what the console's own language setting was)",
+    "user_language = 1",
+    "",
+];
+
+/// The same for the language: an INI without the line gets it, first in the file in a [Game] part of its own, where
+/// RecompLauncher's Language setting looks for it
+fn with_language_choice(text: &str) -> Option<String> {
+    if ini_value(text, "user_language").is_some() {
+        return None;
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    // after the comments at the top, before the first part
+    let at = lines.iter().position(|line| line.trim_start().starts_with('[')).unwrap_or(lines.len());
+    lines.splice(at..at, LANGUAGE);
+    Some(lines.join("\n") + "\n")
 }
 
 fn with_renderer_choice(text: &str) -> Option<String> {
@@ -983,6 +1006,15 @@ mod tests {
         // a comment that only mentions it doesn't count; with no [Graphics], one is added
         let bare = with_renderer_choice("; bully_renderer = regpu\n").unwrap();
         assert!(bare.ends_with(&format!("\n[Graphics]\n{}\n", CHOICE.join("\n"))));
+    }
+
+    #[test]
+    fn language_choice_added_once() {
+        let old = "; settings\n\n[Graphics]\nresolution_scale = 1\n";
+        let added = with_language_choice(old).unwrap();
+        assert_eq!(added, format!("; settings\n\n{}\n[Graphics]\nresolution_scale = 1\n", LANGUAGE.join("\n")));
+        assert_eq!(with_language_choice(&added), None);
+        assert_eq!(with_language_choice("[Mine]\nuser_language = 4\n"), None);
     }
 
     #[test]

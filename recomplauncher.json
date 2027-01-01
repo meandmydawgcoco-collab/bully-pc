@@ -51,6 +51,47 @@
   ],
   "settings": [
     {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "The language of the game's texts and subtitles, from your own disc. The voices stay as they are on the disc.",
+      "choices": [
+        {
+          "label": "English",
+          "set": {
+            "Game/user_language": "1"
+          }
+        },
+        {
+          "label": "Deutsch",
+          "set": {
+            "Game/user_language": "3"
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "Game/user_language": "4"
+          }
+        },
+        {
+          "label": "Español",
+          "set": {
+            "Game/user_language": "5"
+          }
+        },
+        {
+          "label": "Italiano",
+          "set": {
+            "Game/user_language": "6"
+          }
+        }
+      ],
+      "defaults": {
+        "Game/user_language": "1"
+      }
+    },
+    {
       "id": "renderer",
       "label": "Renderer",
       "group": "Graphics",

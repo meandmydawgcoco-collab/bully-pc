@@ -55,7 +55,7 @@ What BullyRecomp itself covers, and its own measurements, are in its
 
 `BullyRecomp.ini` in your data folder (created on the first start, with comments): resolution 1x to
 3x (720p to 4K), fullscreen, exclusive fullscreen at 120 Hz, VSync, the 60 fps limit, motion blur,
-texture filtering, FXAA, keyboard and mouse controls, and more. RecompLauncher shows the main ones on
+texture filtering, FXAA, keyboard and mouse controls, the language of the texts (English, German, French, Spanish, Italian), and more. RecompLauncher shows the main ones on
 the game's page.
 
 ### Faster renderer (experimental)
