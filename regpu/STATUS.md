@@ -58,6 +58,15 @@ walls shadowed themselves in broad stripes (the school's tower, seen from the ga
 and their resolves are R32_FLOAT now. Off switch: `REGPU_NO_FLOAT32_COLOR=1`. Same picture as the standard renderer
 at 720p and 1440p, same speed (42.7 fps before, 42.9 after, RX 6550M at 720p).
 
+## The graphics chip: `regpu-0025-choose-the-graphics-chip.patch` (v0.1.15)
+
+ReGPU made its device on the first chip Windows lists. On most laptops with a graphics card beside built-in graphics
+that is the built-in one, and the card sat idle. `REGPU_ADAPTER=n` picks the n-th (IDXGIFactory1::EnumAdapters1); Bully's
+glue fills it from `d3d12_adapter`, which the launcher already sets to the card for the standard renderer. The speeds of
+"an RX 6550M with ReGPU" above and in older notes were the built-in chip's. Measured on that PC (Radeon RX 6550M beside
+Radeon Graphics, walking up to the school): 720p 53 fps on the card, 27 built in; 1440p 34 and 14.
+The first start on a chip it hasn't used prepares the pipelines again (up to 45 s without a picture).
+
 ## Not tested yet
 
 Cutscenes, interiors, night and rain with ReGPU (the automatic play wanders the school grounds by day).

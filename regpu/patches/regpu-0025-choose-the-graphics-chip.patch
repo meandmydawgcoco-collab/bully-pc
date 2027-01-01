@@ -1,0 +1,33 @@
+diff --git a/src/render/presenter.cpp b/src/render/presenter.cpp
+index eb8c618..de44600 100644
+--- a/src/render/presenter.cpp
++++ b/src/render/presenter.cpp
+@@ -5,6 +5,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <condition_variable>
++#include <cstdlib>
+ #include <mutex>
+ #include <thread>
+ 
+@@ -127,7 +128,19 @@ void EnsureDevice()
+             Log("presenter: device-removed breadcrumbs and page-fault reporting on (REGPU_DRED)");
+         }
+     }
+-    Check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&g_device)), "D3D12CreateDevice");
++    // REGPU_ADAPTER=n: the n-th graphics chip as DXGI counts them (IDXGIFactory1::EnumAdapters1). Without
++    // it, or when that one won't do, the first: on a PC with a graphics card beside built-in graphics that
++    // is often the built-in one, and the card sat idle.
++    if (const char* wanted = getenv("REGPU_ADAPTER"); wanted && *wanted >= '0' && *wanted <= '9')
++    {
++        ComPtr<IDXGIFactory1> factory;
++        ComPtr<IDXGIAdapter1> adapter;
++        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && SUCCEEDED(factory->EnumAdapters1(UINT(atoi(wanted)), &adapter)))
++            D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&g_device));
++        Log("presenter: graphics chip %s (REGPU_ADAPTER) %s", wanted, g_device ? "in use" : "can't be used, taking the first");
++    }
++    if (!g_device)
++        Check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&g_device)), "D3D12CreateDevice");
+     D3D12_COMMAND_QUEUE_DESC qd{};
+     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+     Check(g_device->CreateCommandQueue(&qd, IID_PPV_ARGS(&g_queue)), "CreateCommandQueue");

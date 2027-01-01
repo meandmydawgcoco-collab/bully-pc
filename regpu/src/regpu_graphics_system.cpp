@@ -343,6 +343,11 @@ X_STATUS ReGpuGraphicsSystem::SetupGuestGpu(rex::runtime::FunctionDispatcher* di
     if (!std::getenv("REGPU_DENSE_HASH_KB"))
         _putenv_s("REGPU_DENSE_HASH_KB", "4096");
 
+    // the graphics chip chosen for the standard renderer is ReGPU's too (the launcher names the card when
+    // Windows lists built-in graphics first); -1 is Windows' own choice
+    if (const int32_t adapter = FlagInt("d3d12_adapter", -1); adapter >= 0 && !std::getenv("REGPU_ADAPTER"))
+        _putenv_s("REGPU_ADAPTER", std::to_string(adapter).c_str());
+
     regpu::Start();
     started_ = true;
     g_running = true;
