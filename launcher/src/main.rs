@@ -139,10 +139,10 @@ fn is_current(places: &Places) -> bool {
 
 /// the game code's version: a release that changes only the launcher or the files beside it keeps it, so players
 /// don't rebuild the game (15 to 60 minutes) for it. Raise it when the game's source, the SDK or the build changes.
-const GAME_BUILD: &str = "0.1.12";
+const GAME_BUILD: &str = "0.1.13";
 /// builds that differ from GAME_BUILD only in a few of the source files: those files are replaced and the build
 /// carries on from what is there, which takes a minute or two instead of a whole build
-const QUICK_FROM: &[&str] = &["0.1.6", "0.1.10", "0.1.11"];
+const QUICK_FROM: &[&str] = &["0.1.6", "0.1.10", "0.1.11", "0.1.12"];
 
 fn stamp_text() -> String {
     format!("bully-pc {GAME_BUILD}")

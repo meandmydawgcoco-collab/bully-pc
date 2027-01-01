@@ -89,18 +89,25 @@ class BullyrecompApp : public rex::ReXApp {
     std::error_code error;
     // A graphics card without rasterizer-ordered views (Radeon RX 400/500 and older ones) shows the 3D world
     // black with the standard renderer (only the HUD draws): ReGPU doesn't need them, so it's used there.
-    if (!plugin_given && config.gpu_plugin == "xenos" && !GpuHasRasterizerOrderedViews() &&
+    const bool rov = GpuHasRasterizerOrderedViews();
+    if (!plugin_given && config.gpu_plugin == "xenos" && !rov &&
         std::filesystem::exists(rex::filesystem::GetExecutableFolder() / "rexgpu-regpu.dll", error)) {
       REXLOG_WARN("This graphics card has no rasterizer-ordered views, which the standard renderer needs "
                   "for the 3D world: using ReGPU");
       config.gpu_plugin = "regpu";
     }
-    // A ReGPU start that crashed (its marker is still there) goes back to the standard renderer once.
+    // A ReGPU start that crashed (its marker is still there) goes back to the standard renderer once. Not on a card
+    // without rasterizer-ordered views: the world would be black there, whatever the crash was about.
     const auto marker = rex::filesystem::GetExecutableFolder() / "regpu-starting.flag";
     if (config.gpu_plugin == "regpu" && std::filesystem::exists(marker, error)) {
       std::filesystem::remove(marker, error);
-      REXLOG_WARN("ReGPU didn't start last time: using the standard renderer this time");
-      config.gpu_plugin = "xenos";
+      if (rov || plugin_given) {
+        REXLOG_WARN("ReGPU didn't start last time: using the standard renderer this time");
+        config.gpu_plugin = "xenos";
+      } else {
+        REXLOG_WARN("The game stopped early last time. Staying with ReGPU: the standard renderer shows a black world on "
+                    "this graphics card");
+      }
     }
     // The default D3D12 render-target path leaves the 3D scene black (only 2D/HUD
     // draws appear); the ROV path renders it correctly. Respect explicit user choices.
